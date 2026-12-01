@@ -449,17 +449,12 @@ def data_uri(path, mime):
     import base64
     return f"data:{mime};base64," + base64.b64encode(Path(path).read_bytes()).decode()
 
-def fal_clip(job, key, prompt, seconds, voice):
-    """Premium: MiniMax H3 Max on fal.ai animates the still; with a voice, the clip is made to that soundtrack."""
+def fal_clip(job, key, prompt, seconds):
+    """Premium: MiniMax H3 Max on fal.ai animates the still and makes its own voices and sound, so mouths match the words."""
     if not FAL_KEY:
         raise RuntimeError("Premium needs a fal.ai key. Add it as the FAL_KEY secret on the pod, then try again.")
     body = {"prompt": prompt[:2000], "image_url": data_uri(key, "image/png"), "duration": seconds, "resolution": "768P",
             "prompt_expansion_mode": "disabled"}
-    if voice:
-        padded = FILES / f"{uuid.uuid4().hex}.wav"  # fal wants at least 2 s of audio
-        subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(voice), "-af", "apad=whole_dur=2", str(padded)], check=True)
-        body["target_audio_url"], body["duration"] = data_uri(padded, "audio/wav"), max(seconds, audio_seconds(padded))
-        padded.unlink()
     def fal(url, data=None):
         req = urllib.request.Request(url, data=json.dumps(data).encode() if data else None, method="POST" if data else "GET",
                                      headers={"Authorization": f"Key {FAL_KEY}", "Content-Type": "application/json"})
@@ -486,13 +481,28 @@ def fal_clip(job, key, prompt, seconds, voice):
         shutil.copyfileobj(r, f)
     return out
 
-def make_clip(job, shot, look, seconds, quality="draft", cast=(), voice=None, speaker=None):
+def spoken(lines, cast):
+    """The script's lines as H3 should say them, each with the voice the character was cast with."""
+    by_id = {v["id"]: v for v in voices()}
+    out = []
+    for l in lines:
+        c = next((c for c in cast if c["name"] == l["who"]), {})
+        v = by_id.get(c.get("voice", ""), {})
+        sound = " ".join(x for x in (v.get("accent"), {"older": "older", "child": "child", "young": "young"}.get(v.get("age"), ""),
+                                     {"woman": "woman", "man": "man"}.get(v.get("gender"), "")) if x)
+        how = f" ({sound} voice)" if sound else ""
+        out.append(f'{l["who"]}{how} says: "{l["text"]}"')
+    return " ".join(out)
+
+def make_clip(job, shot, look, seconds, quality="draft", cast=(), voice=None, speaker=None, lines=()):
     """Every scene starts from a still of the script. With a voice, that still is lip-synced to it; otherwise it is animated."""
-    key = make_keyframe(job, shot, look, cast, speaker if voice else None, quality, (0, 0.2))
+    if quality == "premium" and lines:
+        speaker = lines[0]["who"]
+    key = make_keyframe(job, shot, look, cast, speaker if (voice or speaker) else None, quality, (0, 0.2))
     job["keyframe"] = key
     if quality == "premium" and not FAKE:
-        talk = f" {speaker or 'The character'} speaks to the camera, lips moving with the words." if voice else ""
-        return fal_clip(job, key, f"{look}. {with_looks(shot, cast)}{talk}", seconds, voice)
+        talk = f" {spoken(lines, cast)} Lips move in sync with the words; natural room sound." if lines else " Natural ambient sound, no speech."
+        return fal_clip(job, key, f"{look}. {with_looks(shot, cast)}{talk}", seconds)
     if voice:
         if FAKE:
             out = FILES / f"{uuid.uuid4().hex}.mp4"
@@ -719,13 +729,15 @@ def clip(body: dict, request: Request):
     shot, look = str(body.get("shot", ""))[:1500], str(body.get("look", ""))[:100]
     seconds = min(max(float(body.get("seconds", 5)), 1), 5)
     quality = body.get("quality") if body.get("quality") in ("final", "premium") else "draft"
-    cast = [{"name": str(c.get("name", ""))[:60], "look": str(c.get("look", ""))[:300]} for c in body.get("cast", [])[:6]]
+    cast = [{"name": str(c.get("name", ""))[:60], "look": str(c.get("look", ""))[:300], "voice": str(c.get("voice", ""))[:80]}
+            for c in body.get("cast", [])[:6]]
+    lines = [{"who": str(l.get("who", ""))[:60], "text": str(l.get("text", ""))[:300]} for l in body.get("lines", [])[:4] if isinstance(l, dict)]
     try:
         voice = file_of(body.get("voiceUrl"))
     except ValueError as e:
         raise HTTPException(400, str(e))
     speaker = str(body.get("speaker", ""))[:60] or None
-    job = submit("clip", lambda j: make_clip(j, shot, look, seconds, quality, cast, voice, speaker))
+    job = submit("clip", lambda j: make_clip(j, shot, look, seconds, quality, cast, voice, speaker, lines))
     return {"id": job["id"]}
 
 @app.post("/api/portrait")
