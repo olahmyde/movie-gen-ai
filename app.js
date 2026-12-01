@@ -168,7 +168,13 @@ $("#idea-form").addEventListener("submit", async (e) => {
   list.setAttribute("aria-busy", "false");
   render(); renderGpu();
 });
-$$('input[name="quality"]').forEach((r) => r.addEventListener("change", () => { film().quality = r.value; save(); }));
+const QUALITY_HINT = {
+  draft: "Free on your GPU. About a minute a scene, 832×480. Voices come from your cast.",
+  final: "Free on your GPU. About four minutes a scene, 1280×720. Voices come from your cast.",
+  premium: "MiniMax H3 on fal.ai, about 15¢ a scene and under a minute. 1344×768, and H3 speaks the lines and adds the sound, so mouths match the words.",
+};
+const paintQuality = () => { $("#quality-hint").textContent = QUALITY_HINT[film().quality || "draft"]; };
+$$('input[name="quality"]').forEach((r) => r.addEventListener("change", () => { film().quality = r.value; save(); paintQuality(); renderBoard(); }));
 
 /* ---------- Cast: pick a character, narrow down, play, save ---------- */
 let castChar = null; // name of the character being cast
@@ -355,7 +361,7 @@ function paintFrame(frame, s, { controls = false } = {}) {
   if (s.clip === "done" && s.clipUrl) {
     if (!vid) { vid = Object.assign(document.createElement("video"), { playsInline: true, preload: "metadata" }); frame.prepend(vid); }
     vid.muted = !controls; vid.controls = controls;
-    if (!vid.src.endsWith(s.clipUrl)) vid.src = controls ? s.clipUrl : `${s.clipUrl}#t=0.5`;
+    if (!vid.getAttribute("src")?.startsWith(s.clipUrl)) vid.src = controls ? s.clipUrl : `${s.clipUrl}#t=0.5`;
     if (label) label.textContent = "";
     return vid;
   }
@@ -368,9 +374,12 @@ function setBar(frame, p) { const bar = $(".frame__bar > span", frame); if (bar)
 /* ---------- Playback ---------- */
 let playback = null;
 function stopPlayback() { playback?.stop(); playback = null; }
+// Lip-synced and Premium clips carry their own soundtrack; the others play the scene's voice beside them.
+const ownSound = (s) => !!s.clipUrl && (s.lipsync || s.clipQuality === "premium");
+const isPremium = () => film().quality === "premium";
 function voiceOf(s) {
   voicePlayer?.pause();
-  if (s.lipsync && s.clipUrl) return; // the clip speaks for itself
+  if (ownSound(s)) return; // the clip speaks for itself
   if (s.voiceUrl) { voicePlayer = new Audio(s.voiceUrl); voicePlayer.play().catch(() => {}); }
   else if (api.demo) say(s.lines);
 }
@@ -379,17 +388,23 @@ function play(frame, scenes, btn) {
   stopPlayback();
   let i = -1, timer;
   const next = () => {
-    i++;
+    i++; clearTimeout(timer);
     if (i >= scenes.length) return end();
-    const vid = paintFrame(frame, scenes[i]);
-    if (vid) { vid.muted = !scenes[i].lipsync; vid.currentTime = 0; vid.play().catch(() => {}); }
-    voiceOf(scenes[i]);
-    timer = setTimeout(next, scenes[i].dur * 1000);
+    const s = scenes[i], vid = paintFrame(frame, s);
+    if (vid) {
+      if (vid.getAttribute("src") !== s.clipUrl) vid.src = s.clipUrl; // the whole clip, not the card's preview start
+      vid.muted = !ownSound(s); vid.currentTime = 0; vid.onended = next;
+      vid.play().catch(() => {});
+      timer = setTimeout(next, (s.dur + 4) * 1000); // in case "ended" never fires
+    } else timer = setTimeout(next, s.dur * 1000);
+    voiceOf(s);
   };
   const end = () => {
     clearTimeout(timer);
     if ("speechSynthesis" in window) speechSynthesis.cancel();
-    voicePlayer?.pause(); $("video", frame)?.pause();
+    voicePlayer?.pause();
+    const vid = $("video", frame);
+    if (vid) { vid.onended = null; vid.pause(); }
     if (btn) btn.textContent = "Play scene";
     if (playback?.frame === frame) playback = null;
   };
@@ -403,7 +418,7 @@ function render() {
   const f = film();
   $("#title-input").value = f.title;
   $("#idea").value = f.idea;
-  setRadio("quality", f.quality || "draft");
+  setRadio("quality", f.quality || "draft"); paintQuality();
   $("#write-btn").textContent = f.scenes.length ? "Rewrite the script" : "Write the script";
   $("#empty").hidden = !!f.scenes.length;
   renderCast(); renderBoard(); renderSteps(); renderReel(); renderFinal();
@@ -416,7 +431,7 @@ function renderBoard() {
   const ul = $("#shots");
   ul.innerHTML = "";
   f.scenes.forEach((s, i) => ul.append(shotCard(s, i)));
-  const todo = f.scenes.filter((s) => s.voice !== "done" || s.clip !== "done").length;
+  const todo = f.scenes.filter((s) => s.clip !== "done" || (!isPremium() && s.lines.length && s.voice !== "done")).length;
   const all = $("#make-all");
   all.hidden = !f.scenes.length || (!todo && !batchRunning);
   all.disabled = !running() || batchRunning;
@@ -433,7 +448,7 @@ function shotCard(s, i) {
   const li = $("#shot-tpl").content.firstElementChild.cloneNode(true);
   li.dataset.id = s.id;
   $(".shot__title", li).textContent = s.title;
-  $(".shot__time", li).textContent = `${fmt(s.start)}, ${s.dur} s`;
+  $(".shot__time", li).textContent = `${s.dur} s, from ${fmt(s.start)}`;
   $(".shot__line", li).textContent = s.lines.length ? `${s.lines[0].who}: “${s.lines[0].text}”` : "No lines";
   s.face = film().cast.find((c) => c.name === s.lines[0]?.who)?.portrait;
   paintFrame($("[data-frame]", li), s);
@@ -442,11 +457,12 @@ function shotCard(s, i) {
     chip.textContent = CHIP[k][s[k]];
     chip.dataset.state = s[k];
   }
+  $('[data-chip="voice"]', li).hidden = isPremium() || !s.lines.length; // in Premium, H3 speaks the lines
   $(".shot__open", li).setAttribute("aria-label", `Open ${s.title}`);
   $(".shot__open", li).addEventListener("click", () => openSheet(s.id));
   // One next step per card: voices, then the clip, then watch it.
   const next = $(".shot__next", li);
-  const step = s.voice !== "done" && s.lines.length ? "voice" : s.clip !== "done" ? "clip" : null;
+  const step = !isPremium() && s.voice !== "done" && s.lines.length ? "voice" : s.clip !== "done" ? "clip" : null;
   if (s.voice === "busy" || s.clip === "busy") {
     next.textContent = s.clip === "busy" ? "Rendering" : "Making voices"; next.disabled = true; next.setAttribute("aria-busy", "true");
   } else if (step) {
@@ -478,11 +494,20 @@ function paintSheet(full = false) {
     $("#sd-shot").value = s.shot;
     const ul = $("#sd-lines");
     ul.innerHTML = "";
-    s.lines.forEach((l) => {
+    s.lines.forEach((l, n) => {
       const li = document.createElement("li");
       li.className = "line";
-      li.innerHTML = `<span class="line__who"></span><span></span>`;
-      li.children[0].textContent = l.who; li.children[1].textContent = l.text;
+      li.innerHTML = `<label class="line__who"></label><input type="text" maxlength="300">`;
+      const [who, input] = li.children;
+      who.textContent = l.who; who.htmlFor = input.id = `sd-line-${n}`;
+      input.value = l.text;
+      input.addEventListener("change", () => {
+        l.text = input.value.trim() || l.text; input.value = l.text;
+        // new words need a new voice and clip
+        if (s.voice === "done") { s.voice = "none"; delete s.voiceUrl; }
+        if (s.clip === "done") { s.clip = "none"; delete s.clipUrl; delete s.lipsync; }
+        film().movie = null; save(); renderBoard(); renderReel();
+      });
       ul.append(li);
     });
   }
@@ -499,6 +524,8 @@ function paintSheet(full = false) {
     if (s[k] === "busy") btn.setAttribute("aria-busy", "true"); else btn.removeAttribute("aria-busy");
   }
   $("#sd-voice [data-play-voice]").hidden = s.voice !== "done";
+  $("#sd-voice").hidden = isPremium() || !s.lines.length; // in Premium, H3 speaks the lines
+  if (isPremium() && s.clip === "none") $("#sd-clip .task__state").textContent = "Not made yet. About 15¢ a take.";
 }
 $("#sd-close").addEventListener("click", () => $("#shot-dialog").close());
 $("#shot-dialog").addEventListener("close", () => { if (playback?.frame === $("#sd-frame")) stopPlayback(); });
@@ -533,18 +560,20 @@ async function runTask(s, kind) {
         if (card) setBar(card, p);
         if (sheetId === s.id) setBar($("#sd-frame"), p);
       };
-      if (s.lines.length && s.voice !== "done") {
+      const premium = f.quality === "premium";
+      if (!premium && s.lines.length && s.voice !== "done") {
         s.clip = "none"; await runTask(s, "voice"); s.clip = "busy"; renderBoard();  // lip-sync needs the voice first
         if (s.voice !== "done") throw new Error(s.err || "The voice failed, so the clip can't be lip-synced. Try again.");
       }
-      const lipsync = !!(s.lines.length && s.voiceUrl);
+      const lipsync = !premium && !!(s.lines.length && s.voiceUrl);
       s.clipUrl = (await api.makeClip(s, onProgress, f.look, {
         quality: f.quality || "draft",
-        cast: f.cast.map((c) => ({ name: c.name, look: c.look || "" })),
+        cast: f.cast.map((c) => ({ name: c.name, look: c.look || "", voice: c.voice || "" })),
+        lines: s.lines,
         voiceUrl: lipsync ? s.voiceUrl : undefined,
         speaker: lipsync ? s.lines[0].who : undefined,
       })).url;
-      s.lipsync = lipsync;
+      s.lipsync = lipsync; s.clipQuality = f.quality || "draft";
     }
     f.movie = null; // anything new makes the built movie out of date
     s[kind] = "done";
@@ -561,7 +590,7 @@ $("#make-all").addEventListener("click", async () => {
   for (const kind of ["voice", "clip"]) {
     for (const s of f.scenes) {
       if (film() !== f || !running()) break;
-      if (s[kind] === "done" || s[kind] === "busy" || (kind === "voice" && !s.lines.length)) continue;
+      if (s[kind] === "done" || s[kind] === "busy" || (kind === "voice" && (!s.lines.length || f.quality === "premium"))) continue;
       await runTask(s, kind);
     }
   }
