@@ -23,6 +23,8 @@ USERS = DATA / "users.json"
 VOICES = DATA / "voices"                                # optional reference clips: <preset slug>.wav
 OLLAMA = "http://127.0.0.1:11434"
 COMFY = "http://127.0.0.1:8188"
+FAL_KEY = os.environ.get("FAL_KEY", "").strip()  # Premium clips; set from a Runpod secret, never committed
+FAL_MODEL = "minimax/h3-max/image-to-video"        # $0.03 a second (fal.ai pricing page, Dec 2026)
 COMFY_OUT = Path(os.environ.get("COMFY_OUTPUT", "/workspace/outputs"))
 COMFY_IN = Path(os.environ.get("COMFY_INPUT", "/workspace/runpod-slim/ComfyUI/input"))
 LLM = os.environ.get("MOVIEGEN_LLM", "qwen3:14b")
@@ -429,7 +431,7 @@ def s2v_workflow(prompt, image_name, audio_name, segments, size, seed):
 S2V_SIZES = {"draft": (832, 480), "final": (1280, 720)}
 S2V_SECONDS_PER_SEGMENT = {"draft": 90, "final": 300}
 
-KEY_SIZES = {"draft": (1024, 576), "final": (1280, 720)}
+KEY_SIZES = {"draft": (1024, 576), "final": (1280, 720), "premium": (1280, 720)}
 
 def make_keyframe(job, shot, look, cast, speaker, quality, span):
     """The scene as one still, drawn from the script: Z-Image follows a description far better than the video models."""
@@ -443,10 +445,54 @@ def make_keyframe(job, shot, look, cast, speaker, quality, span):
     prompt += " Realistic, natural skin, film grain, no text."
     return run_comfy(job, portrait_workflow(prompt, secrets.randbelow(2**32), KEY_SIZES.get(quality, KEY_SIZES["draft"]), "keyframe"), 25, ".png", span=span)
 
+def data_uri(path, mime):
+    import base64
+    return f"data:{mime};base64," + base64.b64encode(Path(path).read_bytes()).decode()
+
+def fal_clip(job, key, prompt, seconds, voice):
+    """Premium: MiniMax H3 Max on fal.ai animates the still; with a voice, the clip is made to that soundtrack."""
+    if not FAL_KEY:
+        raise RuntimeError("Premium needs a fal.ai key. Add it as the FAL_KEY secret on the pod, then try again.")
+    body = {"prompt": prompt[:2000], "image_url": data_uri(key, "image/png"), "duration": seconds, "resolution": "768P",
+            "prompt_expansion_mode": "disabled"}
+    if voice:
+        padded = FILES / f"{uuid.uuid4().hex}.wav"  # fal wants at least 2 s of audio
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(voice), "-af", "apad=whole_dur=2", str(padded)], check=True)
+        body["target_audio_url"], body["duration"] = data_uri(padded, "audio/wav"), max(seconds, audio_seconds(padded))
+        padded.unlink()
+    def fal(url, data=None):
+        req = urllib.request.Request(url, data=json.dumps(data).encode() if data else None, method="POST" if data else "GET",
+                                     headers={"Authorization": f"Key {FAL_KEY}", "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=120) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode(errors="replace")[:300]
+            print("fal error:", e.code, detail, flush=True)
+            raise RuntimeError("fal.ai turned this down: " + ("the key is wrong or out of credit." if e.code in (401, 403) else detail))
+    q = fal(f"https://queue.fal.run/{FAL_MODEL}", body)
+    t0 = time.time()
+    while True:
+        time.sleep(3)
+        job["progress"] = 0.2 + 0.8 * min(0.95, (time.time() - t0) / 120)
+        st = fal(q["status_url"])
+        if st.get("status") == "COMPLETED":
+            break
+        if time.time() - t0 > 1200:
+            raise RuntimeError("fal.ai took over 20 minutes on this clip. Try again.")
+    url = fal(q["response_url"])["video"]["url"]
+    out = FILES / f"{uuid.uuid4().hex}.mp4"
+    with urllib.request.urlopen(url, timeout=300) as r, open(out, "wb") as f:
+        shutil.copyfileobj(r, f)
+    return out
+
 def make_clip(job, shot, look, seconds, quality="draft", cast=(), voice=None, speaker=None):
     """Every scene starts from a still of the script. With a voice, that still is lip-synced to it; otherwise it is animated."""
     key = make_keyframe(job, shot, look, cast, speaker if voice else None, quality, (0, 0.2))
     job["keyframe"] = key
+    if quality == "premium" and not FAKE:
+        talk = f" {speaker or 'The character'} speaks to the camera, lips moving with the words." if voice else ""
+        return fal_clip(job, key, f"{look}. {with_looks(shot, cast)}{talk}", seconds, voice)
     if voice:
         if FAKE:
             out = FILES / f"{uuid.uuid4().hex}.mp4"
@@ -672,7 +718,7 @@ def clip(body: dict, request: Request):
     user(request)
     shot, look = str(body.get("shot", ""))[:1500], str(body.get("look", ""))[:100]
     seconds = min(max(float(body.get("seconds", 5)), 1), 5)
-    quality = "final" if body.get("quality") == "final" else "draft"
+    quality = body.get("quality") if body.get("quality") in ("final", "premium") else "draft"
     cast = [{"name": str(c.get("name", ""))[:60], "look": str(c.get("look", ""))[:300]} for c in body.get("cast", [])[:6]]
     try:
         voice = file_of(body.get("voiceUrl"))

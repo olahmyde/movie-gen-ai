@@ -412,7 +412,7 @@ function render() {
 function renderBoard() {
   const f = film();
   if (!f || $("#shots").getAttribute("aria-busy") === "true") return;
-  $("#board-meta").textContent = f.scenes.length ? `${f.scenes.length} scenes, ${fmt(total(f.scenes))}, ${f.quality === "final" ? "final quality" : "draft quality"}` : "";
+  $("#board-meta").textContent = f.scenes.length ? `${f.scenes.length} scenes, ${fmt(total(f.scenes))}, ${{ final: "final quality", premium: "premium clips, about 15¢ each" }[f.quality] || "draft quality"}` : "";
   const ul = $("#shots");
   ul.innerHTML = "";
   f.scenes.forEach((s, i) => ul.append(shotCard(s, i)));
