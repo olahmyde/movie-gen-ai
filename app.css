@@ -41,7 +41,6 @@ body { min-height: 100dvh; display: grid; grid-template-rows: auto auto 1fr auto
 .save { font-size: var(--text-sm); color: var(--color-muted); white-space: nowrap; }
 .save[data-tone="error"] { color: var(--color-error); }
 #sign-out { margin-left: auto; }
-.gpu[data-state="running"] .btn--secondary { border-color: var(--color-burn-2); }
 .demo { margin: 0; padding: var(--space-xs) var(--space-lg); background: var(--color-paper-2); color: var(--color-ink-2); font-size: var(--text-sm); max-width: none; }
 
 /* ---------- Buttons ---------- */
@@ -112,7 +111,6 @@ input[type="file"] { color: var(--color-ink-2); font-size: var(--text-sm); }
 .panel + .panel { border-top: var(--rule-hair) solid var(--color-rule); }
 .panel h2 { font-size: var(--text-xl); font-stretch: var(--display-stretch); }
 .cast__acts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-xs); }
-.cast__clone { align-self: flex-start; padding: 0; min-height: 44px; }
 
 .board { padding: var(--space-lg) var(--space-xl) var(--space-2xl); min-width: 0; }
 .board__head { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-md); flex-wrap: wrap; margin-bottom: var(--space-lg); }
@@ -236,12 +234,10 @@ input[type="file"] { color: var(--color-ink-2); font-size: var(--text-sm); }
   .side { border-right: 0; border-bottom: var(--rule-hair) solid var(--color-rule); }
   .board, .library { padding: var(--space-lg) var(--space-md) var(--space-2xl); }
   .sheet__body { grid-template-columns: minmax(0, 1fr); }
-  .gpu__cost { display: none; }
 }
 @media (max-width: 40rem) {
   .bar { flex-wrap: wrap; padding-inline: var(--space-md); }
   .bar__title { order: 3; flex-basis: 100%; }
-  .gpu__state { display: none; }
   .steps { grid-template-columns: minmax(0, 1fr); }
   .pair { grid-template-columns: minmax(0, 1fr); }
   .reel { padding-inline: var(--space-md); }
@@ -253,11 +249,58 @@ input[type="file"] { color: var(--color-ink-2); font-size: var(--text-sm); }
 }
 
 /* ---------- Character faces ---------- */
-.face { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: var(--space-sm); align-items: start; }
-.frame--face { aspect-ratio: 1; }
+.frame--face { aspect-ratio: 1; max-width: 22rem; }
 .frame--face > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.face__side textarea { min-height: 112px; font-size: var(--text-sm); }
 .upload { position: relative; cursor: pointer; }
 .upload:focus-within { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .frame__still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0.6; }
 .shot__face { position: absolute; left: var(--space-xs); bottom: var(--space-xs); width: 36px; height: 36px; object-fit: cover; z-index: 1; outline: var(--rule-hair) solid var(--color-rule-2); }
+
+/* ---------- The film menu ---------- */
+.menu {
+  position: fixed; inset: 64px auto auto var(--space-lg); margin: 0; width: 22rem; max-width: calc(100% - 2 * var(--space-md));
+  padding: var(--space-sm); border: 0; background: var(--color-paper-2); color: var(--color-ink);
+  box-shadow: var(--shadow-card); /* taste-skill-ignore: a menu floats */
+}
+.menu:popover-open { display: flex; flex-direction: column; gap: var(--space-xs); }
+.menu__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; max-height: 60vh; overflow-y: auto; }
+.menu__film {
+  display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-3xs); width: 100%; min-height: 52px;
+  padding: var(--space-xs) var(--space-sm); border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+  transition: background-color var(--dur-micro) var(--ease-out);
+}
+.menu__film:hover { background: var(--color-paper-3); }
+.menu__film:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+.menu__film[aria-current] { box-shadow: inset 2px 0 0 var(--color-accent); }
+.menu__name { font-weight: 500; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu__meta { font-size: var(--text-xs); color: var(--color-muted); }
+.menu__all { align-self: flex-start; }
+
+/* ---------- Settings, folded into one line ---------- */
+.summary { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); padding: var(--space-xs) 0; border-block: var(--rule-hair) solid var(--color-rule); }
+.summary p { font-size: var(--text-sm); color: var(--color-ink-2); min-width: 0; }
+.summary .btn { flex: none; }
+
+/* ---------- The cast list ---------- */
+.castlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2xs); }
+.castrow {
+  display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; align-items: center; gap: var(--space-sm); width: 100%;
+  padding: var(--space-xs); border: var(--rule-hair) solid var(--color-rule); background: var(--color-paper); color: inherit; font: inherit; text-align: left; cursor: pointer;
+  transition: border-color var(--dur-micro) var(--ease-out), background-color var(--dur-micro) var(--ease-out);
+}
+.castrow:hover { border-color: var(--color-rule-2); background: var(--color-paper-3); }
+.castrow:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.castrow__face { position: relative; display: grid; place-items: center; width: 48px; height: 48px; overflow: hidden; background: var(--color-void); color: var(--color-muted); font-weight: 500; }
+.castrow__face img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.castrow[data-missing] .castrow__face { outline: var(--rule-hair) dashed var(--color-burn-2); outline-offset: -1px; }
+.castrow__text { display: flex; flex-direction: column; min-width: 0; }
+.castrow__name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.castrow__meta { font-size: var(--text-xs); color: var(--color-muted); }
+.castrow[data-missing] .castrow__meta { color: var(--color-burn); }
+.castrow__edit { font-size: var(--text-sm); color: var(--color-ink-2); padding-inline: var(--space-xs); }
+#char-dialog .sheet__body { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+#char-dialog .cast__acts { width: 100%; max-width: 22rem; }
+@media (max-width: 64rem) { #char-dialog .sheet__body { grid-template-columns: minmax(0, 1fr); } .menu { inset-inline-start: var(--space-md); } }
+/* Once there's a script, the cast is the next thing to do, so it comes first */
+.side { display: flex; flex-direction: column; }
+.side #cast { order: -1; border-top: 0; border-bottom: var(--rule-hair) solid var(--color-rule); }

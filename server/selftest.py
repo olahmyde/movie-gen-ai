@@ -87,6 +87,9 @@ try:
         assert st["state"] == "done" and st["keyframe"].endswith(".png"), st
         sc["clipUrl"] = st["url"]
     assert 'Ada (Nigerian woman, warm voice) says: "Test line."' == app.spoken([{"who": "Ada", "text": "Test line."}], cast)
+    # faces: the speaker's face first, then anyone named in the shot; characters without a face are skipped
+    fc = [{"name": "Ada", "face": "a.png"}, {"name": "Bo", "face": "b.png"}, {"name": "Cy"}]
+    assert [c["name"] for c in app.faces_in("Bo waves at Cy.", [{"who": "Ada", "text": "hi"}], fc)] == ["Ada", "Bo"]
 
     s, m = req("/api/movie", {"scenes": [{"clipUrl": x["clipUrl"]} for x in film["scenes"]]})
     assert s == 200, m

@@ -99,7 +99,24 @@ function renderLibrary() {
     ul.append(li);
   });
 }
-$("#films-btn").addEventListener("click", () => showLibrary(true));
+// The film menu: switch films or start one without leaving the studio.
+$("#film-menu").addEventListener("toggle", (e) => {
+  if (e.newState !== "open") return;
+  const ul = $("#menu-films");
+  ul.innerHTML = "";
+  store.films.slice(0, 8).forEach((f) => {
+    const li = document.createElement("li"), b = document.createElement("button");
+    b.type = "button"; b.className = "menu__film";
+    b.innerHTML = `<span class="menu__name"></span><span class="menu__meta num"></span>`;
+    $(".menu__name", b).textContent = f.title;
+    $(".menu__meta", b).textContent = f.scenes.length ? `${f.scenes.length} scenes, ${fmt(total(f.scenes))}` : "No script yet";
+    if (f.id === store.current) b.setAttribute("aria-current", "true");
+    b.addEventListener("click", () => { $("#film-menu").hidePopover(); store.current = f.id; remember(); showLibrary(false); });
+    li.append(b); ul.append(li);
+  });
+});
+$("#menu-all").addEventListener("click", () => { $("#film-menu").hidePopover(); showLibrary(true); });
+$("#menu-new").addEventListener("click", () => { $("#film-menu").hidePopover(); $("#film-new").click(); });
 $(".mark").addEventListener("click", (e) => { e.preventDefault(); showLibrary(true); });
 $("#film-new").addEventListener("click", () => {
   const f = blankFilm();
@@ -154,8 +171,13 @@ function paintCost() {
   const secs = f.scenes.length ? total(f.scenes) : Number(new FormData(form).get("length"));
   const left = f.scenes.filter((s) => s.clip !== "done").reduce((a, s) => a + s.dur, 0);
   $("#cost-hint").textContent = `${ENGINE_NAME[f.engine || "turbo"]} at ${(f.res || "768P").toLowerCase()}: ${money(r)} a second, about ${money(secs * r)} for the film`
-    + (f.scenes.length && left < secs ? `, ${money(left * r)} left to make.` : ".") + " Each remake costs the same as a first take.";
+    + (f.scenes.length && left < secs ? `, ${money(left * r)} left to make.` : ".") + " A scene with a character's face adds 4¢ for its still.";
+  $("#settings-cost").textContent = $("#cost-hint").textContent;
+  $("#settings-sum").textContent = `${ENGINE_NAME[f.engine || "turbo"]} at ${(f.res || "768P").toLowerCase()}, ${f.sceneLen || 10}-second scenes, ${(f.look || $("#look").value).toLowerCase()}`;
 }
+$("#settings-open").addEventListener("click", () => $("#settings-dialog").showModal());
+$("#settings-close").addEventListener("click", () => $("#settings-dialog").close());
+$("#look").addEventListener("change", (e) => { film().look = e.target.value; save(); paintCost(); });
 $$('input[name="engine"], input[name="res"], input[name="scenelen"], input[name="length"]').forEach((r) => r.addEventListener("change", () => {
   const f = film();
   if (r.name === "engine") f.engine = r.value;
@@ -165,7 +187,7 @@ $$('input[name="engine"], input[name="res"], input[name="scenelen"], input[name=
 }));
 
 /* ---------- Cast: pick a character, narrow down, play, save ---------- */
-let castChar = null; // name of the character being cast
+let castChar = null; // name of the character open in the sheet
 function renderCast() {
   const f = film();
   $("#cast").hidden = !f.cast.length;
@@ -173,12 +195,32 @@ function renderCast() {
   f.cast.forEach((c) => { // films cast before H3 picked a library voice; keep what it sounded like
     if (!c.sound) { const v = voiceById(c.voice); c.sound = { accent: v?.accent || "", gender: v?.gender || "", age: v?.age || "", notes: "" }; }
   });
-  if (!f.cast.some((c) => c.name === castChar)) castChar = f.cast[0].name;
-  const sel = $("#cast-char");
-  sel.innerHTML = "";
-  f.cast.forEach((c) => sel.append(new Option(c.name, c.name, false, c.name === castChar)));
-  loadCastFilters();
+  const missing = f.cast.filter((c) => !c.portrait).length;
+  $("#cast-hint").textContent = missing ? "Give each character a face so they look the same in every scene." : "Every character has a face, used in every scene.";
+  const ul = $("#cast-list");
+  ul.innerHTML = "";
+  f.cast.forEach((c) => {
+    const li = document.createElement("li"), b = document.createElement("button");
+    b.type = "button"; b.className = "castrow";
+    b.innerHTML = `<span class="castrow__face"></span><span class="castrow__text"><span class="castrow__name"></span><span class="castrow__meta"></span></span><span class="castrow__edit">Edit</span>`;
+    if (c.portrait) $(".castrow__face", b).append(Object.assign(document.createElement("img"), { src: c.portrait, alt: "" }));
+    else $(".castrow__face", b).textContent = c.name.slice(0, 1);
+    $(".castrow__name", b).textContent = c.name;
+    const voice = [c.sound?.accent, c.sound?.gender].filter(Boolean).join(" ");
+    $(".castrow__meta", b).textContent = (c.portrait ? "Face set" : "No face yet") + (voice ? `, ${voice} voice` : "");
+    if (!c.portrait) b.dataset.missing = "";
+    b.setAttribute("aria-label", `Edit ${c.name}`);
+    b.addEventListener("click", () => openChar(c.name));
+    li.append(b); ul.append(li);
+  });
 }
+function openChar(name) {
+  castChar = name;
+  loadCastFilters();
+  $("#cd-title").textContent = name;
+  $("#char-dialog").showModal();
+}
+$("#cd-close").addEventListener("click", () => $("#char-dialog").close());
 const castMember = () => film().cast.find((x) => x.name === castChar);
 function paintFace(c) {
   const frame = $("#face-frame");
@@ -199,15 +241,14 @@ function loadCastFilters() {
 }
 const setRadio = (name, value) => $$(`input[name="${name}"]`).forEach((r) => (r.checked = r.value === value));
 const radio = (name) => $(`input[name="${name}"]:checked`)?.value ?? "";
-$("#cast-char").addEventListener("change", (e) => { castChar = e.target.value; loadCastFilters(); });
 $("#cast-look").addEventListener("change", (e) => { const c = castMember(); if (c) { c.look = e.target.value.trim(); save(); } });
 
-function setFace(c, url) { c.portrait = url; save(); paintFace(c); }
+function setFace(c, url) { c.portrait = url; markClipsStale(c.name); save(); paintFace(c); renderCast(); }
 $("#face-make").addEventListener("click", async (e) => {
   const c = castMember();
   if (!c) return;
   c.look = $("#cast-look").value.trim();
-  if (!c.look) { $("#face-hint").dataset.tone = "error"; $("#face-hint").textContent = "Describe how they look first: age, face, hair, clothes."; return; }
+  if (!c.look) { $("#face-hint").dataset.tone = "error"; $("#face-hint").textContent = "Describe their face and build first: age, face, hair, clothes."; return; }
   $("#face-hint").dataset.tone = "";
   const done = busy(e.currentTarget, "Generating the face"), frame = $("#face-frame");
   frame.classList.add("shimmer"); $(".frame__label", frame).textContent = "";
@@ -243,6 +284,7 @@ $("#cast-form").addEventListener("submit", (e) => {
   const sound = { accent: $("#cast-accent").value.trim(), gender: radio("c-gender"), age: radio("c-age"), notes: $("#cast-notes").value.trim() };
   if (JSON.stringify(sound) !== JSON.stringify(c.sound)) { c.sound = sound; markClipsStale(c.name); }
   save(); renderCast(); renderBoard();
+  $("#char-dialog").close();
   toast(`Saved ${c.name}.`);
 });
 
@@ -329,6 +371,7 @@ function render() {
   const f = film();
   $("#title-input").value = f.title;
   $("#idea").value = f.idea;
+  if (f.look) $("#look").value = f.look;
   setRadio("engine", f.engine || "turbo"); setRadio("res", f.res || "768P"); setRadio("scenelen", String(f.sceneLen || 10)); paintCost();
   $("#write-btn").textContent = f.scenes.length ? "Rewrite the script" : "Write the script";
   $("#empty").hidden = !!f.scenes.length;
@@ -449,7 +492,7 @@ async function runTask(s) {
   try {
     s.clipUrl = (await api.makeClip(s, onProgress, f.look, {
       engine: f.engine || "turbo", resolution: f.res || "768P", lines: s.lines,
-      cast: f.cast.map((c) => ({ name: c.name, look: c.look || "", sound: c.sound || {} })),
+      cast: f.cast.map((c) => ({ name: c.name, look: c.look || "", sound: c.sound || {}, portrait: c.portrait || "" })),
     })).url;
     s.lipsync = false; s.clipQuality = "h3";
     f.movie = null; // anything new makes the built movie out of date

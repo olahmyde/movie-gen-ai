@@ -15,7 +15,12 @@
     <a class="mark" href="./" aria-label="MovieGenAI, all films">
       <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><rect x="1" y="4" width="20" height="14" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M1 8h20M1 14h20M6 4v4M11 4v4M16 4v4M6 14v4M11 14v4M16 14v4" stroke="currentColor" stroke-width="1.5"/></svg>
     </a>
-    <button class="btn btn--text bar__films" id="films-btn" type="button">All films</button>
+    <button class="btn btn--secondary bar__films" id="films-btn" type="button" popovertarget="film-menu" aria-haspopup="true">Films</button>
+    <div class="menu" id="film-menu" popover>
+      <button class="btn btn--primary menu__new" id="menu-new" type="button">New film</button>
+      <ul class="menu__list" id="menu-films" aria-label="Your films"></ul>
+      <button class="btn btn--text menu__all" id="menu-all" type="button">See all films</button>
+    </div>
     <div class="bar__title" id="bar-title">
       <label class="visually-hidden" for="title-input">Film name</label>
       <input class="title-input" id="title-input" type="text" maxlength="80" autocomplete="off" spellcheck="false">
@@ -43,7 +48,7 @@
         <form id="idea-form" class="stack">
           <label class="field">
             <span>What happens in it?</span>
-            <textarea id="idea" name="idea" rows="4" required placeholder="Two old friends meet at a night ferry after twenty years. One of them never left town."></textarea>
+            <textarea id="idea" name="idea" rows="5" required placeholder="Two old friends meet at a night ferry after twenty years. One of them never left town."></textarea>
           </label>
           <fieldset class="field">
             <legend>Length</legend>
@@ -54,100 +59,62 @@
               <label><input type="radio" name="length" value="300"><span>5 min</span></label>
             </div>
           </fieldset>
-          <fieldset class="field">
-            <legend>Scene length</legend>
-            <div class="seg seg--3">
-              <label><input type="radio" name="scenelen" value="5"><span>5 s</span></label>
-              <label><input type="radio" name="scenelen" value="10" checked><span>10 s</span></label>
-              <label><input type="radio" name="scenelen" value="15"><span>15 s</span></label>
-            </div>
-          </fieldset>
-          <fieldset class="field">
-            <legend>Video engine</legend>
-            <div class="seg seg--2">
-              <label><input type="radio" name="engine" value="turbo" checked><span>H3 Turbo</span></label>
-              <label><input type="radio" name="engine" value="max"><span>H3 Max</span></label>
-            </div>
-          </fieldset>
-          <fieldset class="field">
-            <legend>Resolution</legend>
-            <div class="seg seg--3">
-              <label><input type="radio" name="res" value="480P"><span>480p</span></label>
-              <label><input type="radio" name="res" value="768P" checked><span>768p</span></label>
-              <label><input type="radio" name="res" value="1080P"><span>1080p</span></label>
-            </div>
-            <p class="hint" id="cost-hint" aria-live="polite"></p>
-          </fieldset>
-          <label class="field">
-            <span>Look</span>
-            <select name="look" id="look">
-              <option>Cinematic, natural light</option>
-              <option>Night, neon city</option>
-              <option>Documentary, handheld</option>
-              <option>Animated, soft 3D</option>
-            </select>
-          </label>
+          <div class="summary">
+            <p id="settings-sum"></p>
+            <button class="btn btn--text" type="button" id="settings-open">Change</button>
+          </div>
+          <p class="hint" id="cost-hint" aria-live="polite"></p>
           <button class="btn btn--primary" type="submit" id="write-btn">Write the script</button>
           <p class="hint" id="write-hint" hidden></p>
+
+          <dialog class="sheet sheet--narrow" id="settings-dialog" aria-labelledby="settings-h">
+            <div class="sheet__head">
+              <h2 id="settings-h">Film settings</h2>
+              <button class="btn btn--secondary" type="button" id="settings-close">Done</button>
+            </div>
+            <div class="stack">
+              <fieldset class="field">
+                <legend>Video engine</legend>
+                <div class="seg seg--2">
+                  <label><input type="radio" name="engine" value="turbo" checked><span>H3 Turbo</span></label>
+                  <label><input type="radio" name="engine" value="max"><span>H3 Max</span></label>
+                </div>
+              </fieldset>
+              <fieldset class="field">
+                <legend>Resolution</legend>
+                <div class="seg seg--3">
+                  <label><input type="radio" name="res" value="480P"><span>480p</span></label>
+                  <label><input type="radio" name="res" value="768P" checked><span>768p</span></label>
+                  <label><input type="radio" name="res" value="1080P"><span>1080p</span></label>
+                </div>
+              </fieldset>
+              <fieldset class="field">
+                <legend>Scene length</legend>
+                <div class="seg seg--3">
+                  <label><input type="radio" name="scenelen" value="5"><span>5 s</span></label>
+                  <label><input type="radio" name="scenelen" value="10" checked><span>10 s</span></label>
+                  <label><input type="radio" name="scenelen" value="15"><span>15 s</span></label>
+                </div>
+              </fieldset>
+              <label class="field">
+                <span>Look</span>
+                <select name="look" id="look">
+                  <option>Cinematic, natural light</option>
+                  <option>Night, neon city</option>
+                  <option>Documentary, handheld</option>
+                  <option>Animated, soft 3D</option>
+                </select>
+              </label>
+              <p class="hint" id="settings-cost"></p>
+            </div>
+          </dialog>
         </form>
       </section>
 
       <section class="panel" id="cast" aria-labelledby="cast-h" hidden>
         <h2 id="cast-h">Cast</h2>
-        <form class="stack" id="cast-form">
-          <label class="field">
-            <span>Character</span>
-            <select id="cast-char"></select>
-          </label>
-          <label class="field">
-            <span>Name</span>
-            <input type="text" id="cast-name" maxlength="60" autocomplete="off">
-          </label>
-          <div class="face">
-            <div class="frame frame--face" id="face-frame"><span class="frame__label">No face yet</span></div>
-            <div class="face__side">
-              <label class="field">
-                <span>Look</span>
-                <textarea id="cast-look" rows="4" maxlength="400" placeholder="Man in his forties, grey beard, navy jacket"></textarea>
-              </label>
-            </div>
-          </div>
-          <div class="cast__acts">
-            <button class="btn btn--secondary" type="button" id="face-make">Generate face</button>
-            <label class="btn btn--secondary upload">
-              <input type="file" id="face-upload" accept="image/*" class="visually-hidden">
-              <span>Upload photo</span>
-            </label>
-          </div>
-          <p class="hint" id="face-hint">Scenes draw this character from the Look above, word for word, so keep it specific: age, face, hair, clothes. The face is your picture of them.</p>
-          <label class="field">
-            <span>Accent</span>
-            <input type="text" id="cast-accent" maxlength="40" list="accents" autocomplete="off" placeholder="Nigerian">
-            <datalist id="accents"><option value="American"><option value="British"><option value="Nigerian"><option value="Ghanaian"><option value="South African"><option value="Kenyan"><option value="Jamaican"><option value="Irish"><option value="Scottish"><option value="Australian"><option value="Indian"><option value="French"></datalist>
-          </label>
-          <fieldset class="field">
-            <legend>Voice</legend>
-            <div class="seg seg--2">
-              <label><input type="radio" name="c-gender" value="woman"><span>Woman</span></label>
-              <label><input type="radio" name="c-gender" value="man"><span>Man</span></label>
-            </div>
-          </fieldset>
-          <fieldset class="field">
-            <legend>Age</legend>
-            <div class="seg seg--4">
-              <label><input type="radio" name="c-age" value="child"><span>Child</span></label>
-              <label><input type="radio" name="c-age" value="young"><span>Young</span></label>
-              <label><input type="radio" name="c-age" value="adult"><span>Adult</span></label>
-              <label><input type="radio" name="c-age" value="older"><span>Older</span></label>
-            </div>
-          </fieldset>
-          <label class="field">
-            <span>Sounds like</span>
-            <input type="text" id="cast-notes" maxlength="60" autocomplete="off" placeholder="Deep and calm, a little tired">
-          </label>
-          <p class="hint">H3 speaks each line in this voice, so mouths match the words.</p>
-          <button class="btn btn--primary" type="submit" id="cast-save">Save character</button>
-        </form>
+        <p class="hint" id="cast-hint"></p>
+        <ul class="castlist" id="cast-list"></ul>
       </section>
     </aside>
 
@@ -164,7 +131,7 @@
         <p class="empty__lead">Three steps from an idea to a film you can download.</p>
         <ol class="steps" id="steps">
           <li data-step="script"><h2>Describe the film</h2><p>Write the idea on the left. The script comes back as scenes, with lines for each character.</p></li>
-          <li data-step="clips"><h2>Cast and make scenes</h2><p>Describe each character’s voice, then make every scene. H3 speaks the lines with the picture.</p></li>
+          <li data-step="clips"><h2>Cast and make scenes</h2><p>Give each character a face and a voice, then make every scene. H3 speaks the lines with the picture.</p></li>
           <li data-step="movie"><h2>Build the movie</h2><p>The clips are stitched into one MP4 you can watch here and download.</p></li>
         </ol>
       </div>
@@ -211,6 +178,66 @@
       </div>
     </li>
   </template>
+
+  <dialog class="sheet" id="char-dialog" aria-labelledby="cd-title">
+    <form id="cast-form">
+      <div class="sheet__head">
+        <h2 id="cd-title"></h2>
+        <button class="btn btn--secondary" type="button" id="cd-close">Close</button>
+      </div>
+      <div class="sheet__body">
+        <div class="sheet__media">
+          <div class="frame frame--face" id="face-frame"><span class="frame__label">No face yet</span></div>
+          <div class="cast__acts">
+            <button class="btn btn--secondary" type="button" id="face-make">Generate face</button>
+            <label class="btn btn--secondary upload">
+              <input type="file" id="face-upload" accept="image/*" class="visually-hidden">
+              <span>Upload photo</span>
+            </label>
+          </div>
+          <p class="hint" id="face-hint">Every scene draws this character from this picture, so they look the same throughout. Use a clear photo of one face, looking at the camera.</p>
+        </div>
+        <div class="sheet__side stack">
+          <label class="field">
+            <span>Name</span>
+            <input type="text" id="cast-name" maxlength="60" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>Face and build</span>
+            <textarea id="cast-look" rows="4" maxlength="400" placeholder="Woman in her thirties, round face, short natural hair, slim, green ankara dress"></textarea>
+          </label>
+          <div class="pair">
+            <label class="field">
+              <span>Accent</span>
+              <input type="text" id="cast-accent" maxlength="40" list="accents" autocomplete="off" placeholder="Nigerian">
+              <datalist id="accents"><option value="American"><option value="British"><option value="Nigerian"><option value="Ghanaian"><option value="South African"><option value="Kenyan"><option value="Jamaican"><option value="Irish"><option value="Scottish"><option value="Australian"><option value="Indian"><option value="French"></datalist>
+            </label>
+            <label class="field">
+              <span>Sounds like</span>
+              <input type="text" id="cast-notes" maxlength="60" autocomplete="off" placeholder="Deep and calm">
+            </label>
+          </div>
+          <fieldset class="field">
+            <legend>Voice</legend>
+            <div class="seg seg--2">
+              <label><input type="radio" name="c-gender" value="woman"><span>Woman</span></label>
+              <label><input type="radio" name="c-gender" value="man"><span>Man</span></label>
+            </div>
+          </fieldset>
+          <fieldset class="field">
+            <legend>Age</legend>
+            <div class="seg seg--4">
+              <label><input type="radio" name="c-age" value="child"><span>Child</span></label>
+              <label><input type="radio" name="c-age" value="young"><span>Young</span></label>
+              <label><input type="radio" name="c-age" value="adult"><span>Adult</span></label>
+              <label><input type="radio" name="c-age" value="older"><span>Older</span></label>
+            </div>
+          </fieldset>
+          <button class="btn btn--primary" type="submit" id="cast-save">Save character</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
 
   <dialog class="sheet" id="shot-dialog" aria-labelledby="sd-title">
     <div class="sheet__head">

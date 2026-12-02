@@ -206,8 +206,19 @@ def make_portrait(job, name, look, film_look):
               f"Facing the camera, mouth closed, natural expression, realistic skin, shallow depth of field, soft film lighting.")
     return zimage(job, prompt, (1024, 1024))
 
-def make_keyframe(job, shot, look, cast, speaker, span):
-    """The scene as one still, drawn from the script: Z-Image follows a description far better than the video models."""
+def faces_in(shot, lines, cast):
+    """The characters in this scene who have a face picture, speaker first, at most three."""
+    names = [l["who"] for l in lines] + [c["name"] for c in cast if c["name"].lower() in shot.lower()]
+    seen, out = set(), []
+    for n in names:
+        c = next((c for c in cast if c["name"] == n and c.get("face")), None)
+        if c and n not in seen:
+            seen.add(n); out.append(c)
+    return out[:3]
+
+def make_keyframe(job, shot, look, cast, speaker, span, lines=()):
+    """The scene as one still, drawn from the script. Characters with a face picture are drawn from it (Nano Banana,
+    4 cents), so they look the same in every scene; without one, Z-Image draws from the Look text (half a cent)."""
     if FAKE:
         out = FILES / f"{uuid.uuid4().hex}.png"
         subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=1024x576", "-frames:v", "1", str(out)], check=True)
@@ -216,7 +227,15 @@ def make_keyframe(job, shot, look, cast, speaker, span):
     if speaker:
         prompt += f" {speaker} is in the foreground facing the camera, face clearly visible, speaking."
     prompt += " Realistic, natural skin, film grain, no text."
-    return zimage(job, prompt, (1280, 720), span)
+    faces = faces_in(shot, lines, cast)
+    if not faces:
+        return zimage(job, prompt, (1280, 720), span)
+    who = " ".join(f"Reference image {i + 1} is {c['name']}." for i, c in enumerate(faces))
+    prompt = (f"{who} Draw these exact people, keeping each one's face, skin tone, hair and build exactly as in their reference "
+              f"image, in this new scene. {prompt}")
+    r = fal_run("fal-ai/nano-banana/edit", {"prompt": prompt[:4000], "image_urls": [data_uri(c["face"], "image/png") for c in faces],
+                                            "aspect_ratio": "16:9", "output_format": "png", "num_images": 1}, job, span, 20)
+    return download(r["images"][0]["url"], ".png")
 
 def data_uri(path, mime):
     import base64
@@ -245,7 +264,7 @@ def spoken(lines, cast):
 def make_clip(job, shot, look, seconds, cast=(), lines=(), engine="turbo", res="768P"):
     """Every scene starts from a still of the script; H3 animates it and speaks the lines with the picture."""
     speaker = lines[0]["who"] if lines else None
-    key = make_keyframe(job, shot, look, cast, speaker, (0, 0.2))
+    key = make_keyframe(job, shot, look, cast, speaker, (0, 0.2), lines)
     job["keyframe"] = key
     talk = f" {spoken(lines, cast)} They start speaking right away; lips move in sync with the words; natural room sound." if lines \
         else " Natural ambient sound, no speech."
@@ -431,8 +450,13 @@ def clip(body: dict, request: Request):
     engine = body.get("engine") if body.get("engine") in FAL_MODELS else "turbo"
     res = body.get("resolution") if body.get("resolution") in ("480P", "768P", "1080P") else "768P"
     sound = lambda d: {k: str(d.get(k, ""))[:60] for k in ("gender", "age", "accent", "notes")} if isinstance(d, dict) else {}
-    cast = [{"name": str(c.get("name", ""))[:60], "look": str(c.get("look", ""))[:300], "sound": sound(c.get("sound"))}
-            for c in body.get("cast", [])[:6]]
+    def face(u):  # the character's face picture, only from this studio's own files
+        try:
+            return file_of(u) if isinstance(u, str) and u.startswith("/files/") else None
+        except ValueError:
+            return None
+    cast = [{"name": str(c.get("name", ""))[:60], "look": str(c.get("look", ""))[:400], "sound": sound(c.get("sound")),
+             "face": face(c.get("portrait"))} for c in body.get("cast", [])[:6]]
     lines = [{"who": str(l.get("who", ""))[:60], "text": str(l.get("text", ""))[:300]} for l in body.get("lines", [])[:4] if isinstance(l, dict)]
     job = submit("clip", lambda j: make_clip(j, shot, look, seconds, cast, lines, engine, res))
     return {"id": job["id"]}
