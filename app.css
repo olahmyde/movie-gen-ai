@@ -40,9 +40,7 @@ body { min-height: 100dvh; display: grid; grid-template-rows: auto auto 1fr auto
 .bar input.title-input:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 0; background: var(--color-paper-2); }
 .save { font-size: var(--text-sm); color: var(--color-muted); white-space: nowrap; }
 .save[data-tone="error"] { color: var(--color-error); }
-.gpu { display: flex; align-items: center; gap: var(--space-sm); font-size: var(--text-sm); margin-left: auto; }
-.gpu__state, .gpu__cost { color: var(--color-muted); white-space: nowrap; }
-.gpu[data-state="starting"] .gpu__state, .gpu[data-state="running"] .gpu__state, .gpu[data-state="running"] .gpu__cost { color: var(--color-burn); }
+#sign-out { margin-left: auto; }
 .gpu[data-state="running"] .btn--secondary { border-color: var(--color-burn-2); }
 .demo { margin: 0; padding: var(--space-xs) var(--space-lg); background: var(--color-paper-2); color: var(--color-ink-2); font-size: var(--text-sm); max-width: none; }
 

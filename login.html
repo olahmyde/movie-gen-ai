@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MovieGenAI</title>
-  <meta name="description" content="A private film studio on your own GPU: write a script, voice it and turn every scene into a clip.">
+  <meta name="description" content="A private film studio: write a script, cast it and turn every scene into a speaking clip.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100,400;100,500;125,300&display=swap" rel="stylesheet">
@@ -33,7 +33,7 @@
       <div class="container hero__in">
         <div class="hero__copy">
           <h1 id="hero-h">Your own film studio.</h1>
-          <p class="lead">Write it, voice it, shoot it. On your own GPU, no credits.</p>
+          <p class="lead">Write it, cast it, shoot it. Pay per second, no subscription.</p>
           <a class="btn btn--secondary" href="#how">See how it works</a>
         </div>
 
@@ -62,17 +62,17 @@
         <li>
           <figure class="shot"><img src="assets/script-typewriter.jpg" alt="Hands typing on a typewriter under a warm desk lamp" loading="lazy" width="1600" height="1024"></figure>
           <h3>The script</h3>
-          <p>Describe the film in a sentence. Qwen3 writes the scenes and every character’s lines.</p>
+          <p>Describe the film in a sentence. You get the scenes and every character’s lines.</p>
         </li>
         <li>
           <figure class="shot"><img src="assets/voice-mic.jpg" alt="A studio microphone in the dark" loading="lazy" width="1600" height="1142"></figure>
           <h3>The voices</h3>
-          <p>Give each character a voice. Chatterbox reads their lines with feeling.</p>
+          <p>Describe each character’s voice: accent, age, how they sound. Edit any line.</p>
         </li>
         <li>
           <figure class="shot"><video src="assets/lighthouse.mp4" poster="assets/lighthouse-poster.jpg" autoplay muted loop playsinline preload="metadata" aria-label="A man walking along a pier towards a lighthouse"></video></figure>
           <h3>The clips</h3>
-          <p>Wan 2.2 turns every scene into a moving shot, then they’re stitched into one film.</p>
+          <p>MiniMax H3 films every scene with the voices and sound in sync, then they’re stitched into one film.</p>
         </li>
       </ol>
 
@@ -83,7 +83,7 @@
           <div class="reel__span" data-done style="--dur: 7"><span>The old question</span></div>
           <div class="reel__span" data-busy style="--dur: 7"><span>What changed</span></div>
         </div>
-        <figcaption>The timeline fills as each scene renders: blue when done, amber while the GPU works.</figcaption>
+        <figcaption>The timeline fills as each scene renders: blue when done, amber while it’s rendering.</figcaption>
       </figure>
     </section>
 
@@ -103,10 +103,10 @@
     </section>
 
     <section class="cost container" id="cost" aria-labelledby="cost-h">
-      <p class="cost__fig" aria-hidden="true">70¢</p>
+      <p class="cost__fig" aria-hidden="true">4¢</p>
       <div class="cost__copy">
-        <h2 id="cost-h">Pay for hours, not credits.</h2>
-        <p>About 70¢ an hour of GPU, and only while it’s switched on. Stop it and the bill stops.</p>
+        <h2 id="cost-h">Pay for seconds, not credits.</h2>
+        <p>4¢ a second of film at 768p on H3 Turbo, so a one-minute film costs about $2.40. The studio shows the price before anything is made.</p>
         <a class="btn btn--primary" href="#signin">Sign in to the studio</a>
       </div>
     </section>
@@ -115,7 +115,7 @@
   <footer class="foot">
     <div class="container">
       <p class="foot__word">MovieGenAI</p>
-      <p class="foot__line">A private studio for two, running on your own GPU server.</p>
+      <p class="foot__line">A private studio for two.</p>
       <p class="foot__credits">Photographs and footage from Pexels: video by cottonbro studio and dabatepatvideos; photographs by Min An, Nishant Ghosh, Andrea Prochilo, Johannes Plenio, Aleson Padilha and Alexey Demidov. Reference images only, not made with MovieGenAI.</p>
     </div>
   </footer>

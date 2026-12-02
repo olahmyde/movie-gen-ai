@@ -1,23 +1,19 @@
 # MovieGenAI
 
-A private film studio that runs on your own GPU. Describe a film in a sentence, and MovieGenAI writes the script, voices every character and turns each scene into a video clip, then stitches the clips into one movie.
+A private film studio. Describe a film in a sentence, and MovieGenAI writes the script, draws each scene, films it with the characters speaking their lines, then stitches the clips into one movie.
 
-It uses open models instead of paid credit-based sites, so the only cost is the GPU time you actually use.
+There's no GPU to rent and no subscription: every model runs on [fal.ai](https://fal.ai), paid per use with one key.
 
 ## How it works
 
-| Step | Model | Runs on |
+| Step | Model | Cost (fal.ai, Dec 2026) |
 | --- | --- | --- |
-| Script and dialogue | Qwen3 via Ollama | GPU server |
-| Voices | Chatterbox (MIT) or Dia (Apache 2.0) | GPU server |
-| Video clips | Wan 2.2 via ComfyUI (Apache 2.0) | GPU server |
-| Final movie | ffmpeg | GPU server |
+| Script and dialogue | A language model through fal's `any-llm` (Gemini 2.5 Flash by default) | $0.001 a script |
+| A still of each scene, and character faces | Z-Image Turbo | $0.005 a megapixel |
+| Each scene's clip, with its voices and sound | MiniMax H3 Max Turbo or H3 Max, 5 to 15 s a clip | Turbo $0.025 / $0.04 / $0.08 a second at 480p / 768p / 1080p; Max costs double |
+| The movie | ffmpeg, on the server | free |
 
-The GPU server is an on-demand Runpod pod with an RTX 4090 or 5090. The models live on a network volume, so they download once. The pod is switched on when it's needed and stopped afterwards.
-
-## Status
-
-The front end is done and runs in **demo mode**: every call in `api.js` is a placeholder, so you can click through the whole flow without a GPU. The GPU server is next.
+The server (`server/app.py`) runs on a small Runpod CPU pod with the films on a network volume. The fal key is a Runpod secret named `fal_key`, passed to the pod as `FAL_KEY`. The pod stops itself after 30 idle minutes (`MOVIEGEN_IDLE_STOP_MIN`, 0 keeps it on); start it again from runpod.io.
 
 ## Run it locally
 
@@ -27,7 +23,9 @@ No build step. Serve the folder with any static server, for example:
 npx serve .
 ```
 
-Then open `login.html`. In demo mode any email and password sign in.
+Then open `login.html`. Away from the server it runs in demo mode: any email and password sign in, and scripts and clips are placeholders.
+
+The server's end-to-end test runs without fal.ai: `MOVIEGEN_FAKE=1 python server/selftest.py`.
 
 ## Files
 
@@ -35,7 +33,8 @@ Then open `login.html`. In demo mode any email and password sign in.
 | --- | --- |
 | `login.html`, `login.css` | Landing page and sign-in |
 | `index.html`, `app.css`, `app.js` | The studio: films, script, cast, scenes, timeline, movie player |
-| `api.js` | The only link between the screen and the GPU server; lists the server endpoints |
+| `api.js` | The only link between the screen and the server; lists the server endpoints |
+| `server/` | The server, its test, and the pod's start script |
 | `tokens.css`, `base.css` | Colours, type and shared base styles |
 | `assets/` | Landing page photos and footage |
 

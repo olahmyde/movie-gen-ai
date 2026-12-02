@@ -5,13 +5,11 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const CURRENT = "moviegen:current"; // which film this browser had open; the films live on the server
 
-let gpu = { state: "stopped" };
 let store = { films: [], current: null };
-let voiceList = [], defaultVoices = [];
-let costTimer = null;
+let voiceList = [];
 
 const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-const running = () => gpu.state === "running";
+const running = () => true; // every model runs on fal.ai, so the studio is always ready
 const total = (scenes) => scenes.reduce((a, s) => a + s.dur, 0);
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const film = () => store.films.find((f) => f.id === store.current) || store.films[0];
@@ -56,33 +54,8 @@ function save() {
 function setSaveState(text, tone = "") { const el = $("#save-state"); el.textContent = text; el.dataset.tone = tone; }
 function remember() { try { localStorage.setItem(CURRENT, store.current); } catch {} }
 
-/* ---------- GPU ---------- */
-function renderGpu() {
-  const box = $("#gpu"), btn = $("#gpu-toggle");
-  box.dataset.state = gpu.state;
-  $("#gpu-state").textContent = { stopped: "GPU stopped", starting: "GPU starting", running: "GPU running" }[gpu.state];
-  btn.textContent = running() ? "Stop GPU" : "Start GPU";
-  btn.disabled = gpu.state === "starting";
-  clearInterval(costTimer);
-  const cost = $("#gpu-cost");
-  if (running()) {
-    const paint = () => { cost.textContent = `$${gpu.ratePerHour.toFixed(2)} an hour, $${(((Date.now() - gpu.startedAt) / 3.6e6) * gpu.ratePerHour).toFixed(2)} so far`; };
-    paint(); costTimer = setInterval(paint, 10000);
-  } else cost.textContent = "";
-  if ($("#write-btn").getAttribute("aria-busy") !== "true") $("#write-btn").disabled = !running();
-  $("#write-hint").hidden = running();
-  renderBoard(); renderSteps(); renderReel();
-}
-$("#gpu-toggle").addEventListener("click", async () => {
-  if (running()) {
-    if (!api.demo && !confirm("Stop the GPU? Billing stops, and the studio stops working until the pod is started again on runpod.io.")) return;
-    gpu = await api.gpuStop(); renderGpu();
-    toast(api.demo ? "GPU stopped. Billing has stopped too." : "GPU stopping. Start the pod on runpod.io to use the studio again.");
-    return;
-  }
-  gpu = { state: "starting" }; renderGpu();
-  gpu = await api.gpuStart(); renderGpu();
-});
+/* ---------- Status ---------- */
+function renderGpu() { renderBoard(); renderSteps(); renderReel(); }
 $("#sign-out").addEventListener("click", () => { api.signOut(); location.replace("login.html"); });
 
 /* ---------- Library ---------- */
@@ -240,7 +213,7 @@ $("#face-make").addEventListener("click", async (e) => {
   frame.classList.add("shimmer"); $(".frame__label", frame).textContent = "";
   try {
     const url = await api.makePortrait(c.name, c.look, film().look);
-    if (url) setFace(c, url); else toast("Faces need the GPU server; demo mode can't make one.");
+    if (url) setFace(c, url); else toast("Faces need the studio server; demo mode can’t make one.");
   } catch (err) { toast(`The face didn't come out: ${err.message}`); }
   frame.classList.remove("shimmer");
   done(); paintFace(c);
@@ -506,7 +479,7 @@ $("#make-all").addEventListener("click", async () => {
 function renderSteps() {
   const f = film();
   if (!f) return;
-  const done = { gpu: running(), script: f.scenes.length > 0, clips: f.scenes.length > 0 && f.scenes.every((s) => s.clip === "done"), movie: !!f.movie };
+  const done = { script: f.scenes.length > 0, clips: f.scenes.length > 0 && f.scenes.every((s) => s.clip === "done"), movie: !!f.movie };
   let current = false;
   $$("#steps li").forEach((li) => {
     const state = done[li.dataset.step] ? "done" : current ? "todo" : ((current = true), "current");
@@ -568,11 +541,10 @@ $("#download-btn").addEventListener("click", () => {
 /* ---------- Boot ---------- */
 $("#demo-note").hidden = !api.demo;
 Promise.all([
-  api.gpuStatus(),
   api.listVoices().catch(() => ({ voices: [], default: [] })),
   api.listFilms().catch((err) => { toast(`Couldn't load your films: ${err.message}`); return []; }),
-]).then(async ([g, v, films]) => {
-  gpu = g; voiceList = v.voices; defaultVoices = v.default;
+]).then(async ([v, films]) => {
+  voiceList = v.voices;
   // Films made before saving moved to the server lived in this browser only: move them up once.
   try {
     const old = JSON.parse(localStorage.getItem("moviegen:films"))?.films?.filter((f) => f.scenes?.length && !films.some((x) => x.id === f.id)) || [];

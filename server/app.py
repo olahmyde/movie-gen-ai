@@ -1,13 +1,11 @@
-"""MovieGenAI server: the one door into the GPU pod.
+"""MovieGenAI server: serves the studio and a small JSON API behind a password.
 
-Serves the front end and a small JSON API behind a password. Everything else on the pod
-(Ollama, ComfyUI) listens on localhost only.
+No GPU: every model runs on fal.ai, paid per use, with one key (the FAL_KEY secret).
+Scripts come from a language model, stills and faces from Z-Image Turbo, and clips, with
+their voices and sound, from MiniMax H3.
 
     python app.py adduser you@example.com     # set a password (asks for it)
     python app.py                             # serve on :8000
-
-GPU work runs one job at a time (one 24 GB card), so a script, a voice and a clip never
-fight over memory.
 """
 import getpass, hashlib, hmac, json, math, os, queue, secrets, shutil, subprocess, sys, threading, time, uuid
 import urllib.request
@@ -20,26 +18,16 @@ ROOT = Path(__file__).resolve().parent.parent          # the repo: front-end fil
 DATA = Path(os.environ.get("MOVIEGEN_DATA", "/workspace/moviegen"))
 FILES = DATA / "files"
 USERS = DATA / "users.json"
-VOICES = DATA / "voices"                                # optional reference clips: <preset slug>.wav
-OLLAMA = "http://127.0.0.1:11434"
-COMFY = "http://127.0.0.1:8188"
-FAL_KEY = os.environ.get("FAL_KEY", "").strip()  # Premium clips; set from a Runpod secret, never committed
+FAL_KEY = os.environ.get("FAL_KEY", "").strip()  # from a Runpod secret, never committed
 # H3 on fal.ai makes every clip: picture, voices and sound together. Per-second prices from fal's model pages, Dec 2026.
 FAL_MODELS = {"turbo": "minimax/h3-max-turbo/image-to-video", "max": "minimax/h3-max/image-to-video"}
-FAL_RATES = {"turbo": {"480P": 0.025, "768P": 0.04, "1080P": 0.08}, "max": {"480P": 0.05, "768P": 0.08, "1080P": 0.16}}
-COMFY_OUT = Path(os.environ.get("COMFY_OUTPUT", "/workspace/outputs"))
-LLM = os.environ.get("MOVIEGEN_LLM", "qwen3:14b")
-RATE = float(os.environ.get("MOVIEGEN_RATE", "0.89"))   # $/hr shown in the app
+LLM = os.environ.get("MOVIEGEN_LLM", "google/gemini-2.5-flash")  # through fal.ai's any-llm, $0.001 a request
 IDLE_STOP_MIN = int(os.environ.get("MOVIEGEN_IDLE_STOP_MIN", "30"))
-FAKE = os.environ.get("MOVIEGEN_FAKE") == "1"           # local testing without a GPU
-STARTED = time.time()
-for d in (FILES, VOICES):
-    d.mkdir(parents=True, exist_ok=True)
+FAKE = os.environ.get("MOVIEGEN_FAKE") == "1"           # local testing without fal.ai
+FILES.mkdir(parents=True, exist_ok=True)
 
-# Voices. Kokoro gives distinct ready-made voices; Chatterbox is the most expressive and
-# clones any 10-second recording dropped into voices/ (the file name becomes the voice name).
-# Kokoro's English voices: id -> (name, gender, age). Ages are by ear (young, adult, older);
-# no open model ships a child's voice, so children come from cloned recordings.
+# The voices films were cast with before H3 spoke the lines: id -> (name, gender, age), with the
+# accent from the id. The studio turns an old cast's voice into words for H3.
 KOKORO = {
     "af_heart": ("Heart", "woman", "adult"), "af_alloy": ("Alloy", "woman", "adult"), "af_aoede": ("Aoede", "woman", "adult"),
     "af_bella": ("Bella", "woman", "young"), "af_jessica": ("Jessica", "woman", "young"), "af_kore": ("Kore", "woman", "adult"),
@@ -52,40 +40,10 @@ KOKORO = {
     "bf_lily": ("Lily", "woman", "young"), "bm_daniel": ("Daniel", "man", "older"), "bm_fable": ("Fable", "man", "young"),
     "bm_george": ("George", "man", "older"), "bm_lewis": ("Lewis", "man", "adult"),
 }
-DEFAULT_CAST = ["kokoro:af_heart", "kokoro:am_michael", "kokoro:bf_emma", "kokoro:bm_george"]
-SAMPLE_TEXT = "I found your letter on the rocks this morning. It was written in my own hand."
-GENDERS, AGES = ("woman", "man"), ("child", "young", "adult", "older")
-slug = lambda s: "".join(c if c.isalnum() else "-" for c in s.lower()).strip("-")[:40]
-
 def voices():
-    out = [{"id": f"kokoro:{k}", "name": n, "gender": g, "age": a, "accent": "American" if k[0] == "a" else "British", "engine": "Kokoro"}
-           for k, (n, g, a) in KOKORO.items()]
-    out.append({"id": "cb:default", "name": "Chatterbox", "gender": "woman", "age": "adult", "accent": "American", "engine": "Chatterbox"})
-    for p in sorted(VOICES.glob("*.wav")):
-        meta = json.loads(p.with_suffix(".json").read_text()) if p.with_suffix(".json").exists() else {}
-        out.append({"id": f"cb:{p.stem}", "name": meta.get("name", p.stem), "gender": meta.get("gender", ""), "age": meta.get("age", ""),
-                    "accent": "", "engine": "Cloned"})
-    return out
+    return [{"id": f"kokoro:{k}", "name": n, "gender": g, "age": a, "accent": "American" if k[0] == "a" else "British"}
+            for k, (n, g, a) in KOKORO.items()]
 
-def add_clone(name, gender, age, upload):
-    """Save an uploaded recording as a cloned voice: 24 kHz mono, the first 20 seconds."""
-    sl = slug(name)
-    if not sl or sl == "default":
-        raise ValueError("Give the voice a name.")
-    raw = VOICES / f"{sl}.upload"
-    raw.write_bytes(upload)
-    try:
-        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(raw), "-t", "20", "-ac", "1", "-ar", "24000", str(VOICES / f"{sl}.wav")], check=True)
-    except subprocess.CalledProcessError:
-        raise ValueError("That file isn't audio we can read. Try an MP3, WAV or M4A.")
-    finally:
-        raw.unlink(missing_ok=True)
-    (VOICES / f"{sl}.json").write_text(json.dumps({"name": name.strip()[:40], "gender": gender, "age": age}))
-    (FILES / f"sample-cb-{sl}.wav").unlink(missing_ok=True)  # a re-upload replaces the cached sample
-    return f"cb:{sl}"
-
-
-# ---------- users and sessions ----------
 
 def hash_pw(pw, salt=None):
     salt = salt or secrets.token_hex(16)
@@ -122,14 +80,14 @@ def user(request: Request):
 # Two lanes: voices are small enough to run beside a video render, so a voice sample never
 # waits behind a 2-minute clip. Scripts, clips and movie builds share the heavy lane.
 JOBS = {}
-LANES = {"heavy": queue.PriorityQueue(), "voice": queue.PriorityQueue()}
+LANES = {"heavy": queue.PriorityQueue()}
 SEQ = iter(range(10**12))  # keeps first-come order within a priority
 
 def submit(kind, fn, priority=0):
     """priority 0 is a person waiting; 1 is background warm-up, which always yields to people."""
     job = {"id": uuid.uuid4().hex[:12], "kind": kind, "state": "queued", "progress": 0.0, "result": None, "error": None, "done": threading.Event()}
     JOBS[job["id"]] = job
-    LANES["voice" if kind == "voice" else "heavy"].put((priority, next(SEQ), job, fn))
+    LANES["heavy"].put((priority, next(SEQ), job, fn))
     return job
 
 def worker(lane):
@@ -151,17 +109,36 @@ def run_now(kind, fn, timeout=900):
         raise HTTPException(500, job["error"])
     return job["result"]
 
-def post_json(url, body, timeout=600):
-    req = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read())
+def fal_run(model, body, job=None, span=(0, 1), expected_s=60):
+    """Run one fal.ai model through its queue and return its result, reporting time-based progress within span."""
+    if not FAL_KEY:
+        raise RuntimeError("The studio needs its fal.ai key. Add it as the fal_key secret in Runpod and connect it to the pod.")
+    def call(url, data=None):
+        req = urllib.request.Request(url, data=json.dumps(data).encode() if data else None, method="POST" if data else "GET",
+                                     headers={"Authorization": f"Key {FAL_KEY}", "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=120) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode(errors="replace")[:300]
+            print("fal error:", model, e.code, detail, flush=True)
+            raise RuntimeError("fal.ai turned this down: " + ("the key is wrong or out of credit." if e.code in (401, 403) else detail))
+    q = call(f"https://queue.fal.run/{model}", body)
+    t0 = time.time()
+    while True:
+        time.sleep(1.5)
+        if job is not None:
+            job["progress"] = span[0] + (span[1] - span[0]) * min(0.95, (time.time() - t0) / expected_s)
+        if call(q["status_url"]).get("status") == "COMPLETED":
+            return call(q["response_url"])
+        if time.time() - t0 > 1200:
+            raise RuntimeError("fal.ai took over 20 minutes on this. Try again.")
 
-def get_json(url, timeout=30):
-    with urllib.request.urlopen(url, timeout=timeout) as r:
-        return json.loads(r.read())
-
-
-# ---------- script (Ollama, Qwen3) ----------
+def download(url, suffix):
+    out = FILES / f"{uuid.uuid4().hex}{suffix}"
+    with urllib.request.urlopen(url, timeout=300) as r, open(out, "wb") as f:
+        shutil.copyfileobj(r, f)
+    return out
 
 SCRIPT_SCHEMA = {
     "type": "object", "required": ["title", "cast", "scenes"],
@@ -194,10 +171,10 @@ def write_script(idea, seconds, look, scene_len=10):
                   f"give a one-line look (age, build, face, hair, clothes) and repeat it word for word whenever they appear in a shot, "
                   f"and their voice: woman or man, child, young, adult or older, and an accent that suits the story. "
                   f"Title the film in five words or fewer.")
-        r = post_json(f"{OLLAMA}/api/chat", {"model": LLM, "stream": False, "think": False, "format": SCRIPT_SCHEMA,
-                                             "options": {"temperature": 0.8}, "keep_alive": 0,
-                                             "messages": [{"role": "user", "content": prompt}]})
-        out = json.loads(r["message"]["content"])
+        system = ("You write short films for a video model. Answer with one JSON object and nothing else, matching this JSON schema: "
+                  + json.dumps(SCRIPT_SCHEMA))
+        text = fal_run("fal-ai/any-llm", {"model": LLM, "system_prompt": system, "prompt": prompt, "temperature": 0.8})["output"]
+        out = json.loads(text[text.index("{"):text.rindex("}") + 1])  # models sometimes wrap JSON in a code fence
     cast = [{"name": c["name"], "look": c.get("look", ""),
              "sound": {"gender": c.get("gender", ""), "age": c.get("age", ""), "accent": c.get("accent", ""), "notes": ""}} for c in out["cast"][:4]]
     scenes, t = [], 0
@@ -207,126 +184,7 @@ def write_script(idea, seconds, look, scene_len=10):
     return {"title": out["title"], "cast": cast, "scenes": scenes}
 
 
-# ---------- voices (Kokoro and Chatterbox, both 24 kHz) ----------
-
-SR = 24000
-_models = {}
-
-def free_comfy():
-    """ComfyUI keeps its video and face models on the GPU after a render (about 20 GB of 24).
-    Ask it to let go so a voice model fits; the next render reloads them."""
-    try:
-        post_json(f"{COMFY}/free", {"unload_models": True, "free_memory": True}, timeout=30)
-        time.sleep(2)
-    except Exception as e:
-        print("couldn't free ComfyUI memory:", e, flush=True)
-    import torch
-    torch.cuda.empty_cache()
-
-def gpu_retry(fn):
-    """Run fn; if the GPU is out of memory, free ComfyUI's models and try once more."""
-    try:
-        return fn()
-    except Exception as e:
-        if "out of memory" not in str(e).lower():
-            raise
-        print("GPU full; freeing ComfyUI's models and retrying", flush=True)
-        free_comfy()
-        return fn()
-
-def model(name):
-    if name not in _models:
-        if name == "chatterbox":
-            from chatterbox.tts import ChatterboxTTS
-            _models[name] = gpu_retry(lambda: ChatterboxTTS.from_pretrained(device="cuda"))
-        else:  # kokoro-a (American) or kokoro-b (British)
-            from kokoro import KPipeline
-            _models[name] = gpu_retry(lambda: KPipeline(lang_code=name[-1], repo_id="hexgrad/Kokoro-82M"))
-    return _models[name]
-
-def speak(text, voice):
-    """One line in one voice, as a 1-D float tensor at 24 kHz."""
-    import torch
-    if voice not in {v["id"] for v in voices()}:
-        voice = DEFAULT_CAST[0]  # unknown, or a film saved before voices had ids
-    engine, name = voice.split(":", 1)
-    if engine == "kokoro":
-        pipe = model(f"kokoro-{name[0]}")
-        return gpu_retry(lambda: torch.cat([torch.as_tensor(a).flatten().float() for _, _, a in pipe(text, voice=name)]))
-    ref = VOICES / f"{name}.wav"
-    cb = model("chatterbox")
-    wav = gpu_retry(lambda: cb.generate(text, audio_prompt_path=str(ref) if ref.exists() else None, exaggeration=0.5, cfg_weight=0.5))
-    return wav.flatten().float()
-
-def save_wav(parts, out):
-    import torch, torchaudio
-    wav = torch.cat(parts)
-    peak = wav.abs().max()
-    if peak > 0:
-        wav = wav * (0.9 / peak)  # every voice at the same level, whichever model made it
-    torchaudio.save(str(out), wav.unsqueeze(0), SR)
-    return out
-
-def fake_wav(out, seconds=2):
-    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", f"sine=frequency=330:duration={seconds}", str(out)], check=True)
-    return out
-
-def make_voice(lines, cast):
-    voice_of = {c["name"]: c.get("voice") for c in cast}
-    out = FILES / f"{uuid.uuid4().hex}.wav"
-    if FAKE:
-        return fake_wav(out)
-    import torch
-    parts = []
-    for l in lines:
-        parts += [speak(l["text"], voice_of.get(l["who"])), torch.zeros(int(SR * 0.3))]
-    return save_wav(parts, out)
-
-def warm_voices():
-    """At startup: load the voice models and make a sample of every voice, so Play in the studio is instant.
-    Runs in the voice lane, one voice at a time, behind anything a person asks for."""
-    for v in voices():
-        if not (FILES / f"sample-{slug(v['id'])}.wav").exists():
-            submit("voice", lambda j, vid=v["id"]: voice_sample(vid), priority=1)
-
-def voice_sample(voice):
-    out = FILES / f"sample-{slug(voice)}.wav"   # cached: a voice always sounds the same
-    if out.exists():
-        return out
-    return fake_wav(out) if FAKE else save_wav([speak(SAMPLE_TEXT, voice)], out)
-
-
-# ---------- stills on the GPU (ComfyUI, Z-Image Turbo); clips on fal.ai (MiniMax H3) ----------
-
-def run_comfy(job, workflow, expected_s, suffix, retried=False, span=(0, 1)):
-    """Queue a workflow, report time-based progress within span, and return its first output file ending in suffix."""
-    pid = post_json(f"{COMFY}/prompt", {"prompt": workflow})["prompt_id"]
-    t0 = time.time()
-    while True:
-        time.sleep(2)
-        job["progress"] = span[0] + (span[1] - span[0]) * min(0.95, (time.time() - t0) / expected_s)
-        h = get_json(f"{COMFY}/history/{pid}").get(pid)
-        if not h:
-            continue
-        if h.get("status", {}).get("status_str") == "error":
-            msgs = [m[1].get("exception_message", "") for m in h.get("status", {}).get("messages", []) if m[0] == "execution_error"]
-            print("comfy error:", msgs, flush=True)
-            if not retried and any("out of memory" in m.lower() for m in msgs) and "chatterbox" in _models:
-                print("GPU full; unloading Chatterbox and retrying the render", flush=True)
-                del _models["chatterbox"]
-                import torch, gc
-                gc.collect(); torch.cuda.empty_cache()
-                return run_comfy(job, workflow, expected_s, suffix, retried=True, span=span)
-            raise RuntimeError("The model failed on this one. Try again, or simplify the description.")
-        for node in h.get("outputs", {}).values():
-            for items in node.values():
-                for f in items if isinstance(items, list) else []:
-                    if isinstance(f, dict) and str(f.get("filename", "")).endswith(suffix):
-                        out = FILES / f"{uuid.uuid4().hex}{suffix}"
-                        shutil.move(str(COMFY_OUT / f.get("subfolder", "") / f["filename"]), out)
-                        return out
-        if h.get("status", {}).get("completed"):
-            raise RuntimeError("The model finished without a file. Try again.")
+# ---------- stills and faces: Z-Image Turbo on fal.ai, about half a cent each ----------
 
 def with_looks(shot, cast):
     """Put each named character's fixed look into the shot, so the video model draws the same person every time."""
@@ -334,20 +192,10 @@ def with_looks(shot, cast):
     return shot + (" " + ". ".join(looks) + "." if looks else "")
 
 # Portraits: Z-Image Turbo, wired as ComfyUI's own template (8 steps, CFG 1).
-def portrait_workflow(prompt, seed, size=(1024, 1024), prefix="portrait"):
-    return {
-        "1": {"class_type": "UNETLoader", "inputs": {"unet_name": "z_image_turbo_bf16.safetensors", "weight_dtype": "default"}},
-        "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": "qwen_3_4b.safetensors", "type": "lumina2", "device": "default"}},
-        "3": {"class_type": "VAELoader", "inputs": {"vae_name": "ae.safetensors"}},
-        "4": {"class_type": "ModelSamplingAuraFlow", "inputs": {"model": ["1", 0], "shift": 3}},
-        "5": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": prompt}},
-        "6": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["5", 0]}},
-        "7": {"class_type": "EmptySD3LatentImage", "inputs": {"width": size[0], "height": size[1], "batch_size": 1}},
-        "8": {"class_type": "KSampler", "inputs": {"model": ["4", 0], "positive": ["5", 0], "negative": ["6", 0], "latent_image": ["7", 0],
-                                                    "seed": seed, "steps": 8, "cfg": 1, "sampler_name": "res_multistep", "scheduler": "simple", "denoise": 1}},
-        "9": {"class_type": "VAEDecode", "inputs": {"samples": ["8", 0], "vae": ["3", 0]}},
-        "10": {"class_type": "SaveImage", "inputs": {"images": ["9", 0], "filename_prefix": f"moviegen/{prefix}"}},
-    }
+def zimage(job, prompt, size, span=(0, 1)):
+    r = fal_run("fal-ai/z-image/turbo", {"prompt": prompt, "image_size": {"width": size[0], "height": size[1]},
+                                         "output_format": "png", "num_images": 1}, job, span, 15)
+    return download(r["images"][0]["url"], ".png")
 
 def make_portrait(job, name, look, film_look):
     if FAKE:
@@ -356,7 +204,7 @@ def make_portrait(job, name, look, film_look):
         return out
     prompt = (f"{film_look}. Cinematic film still, medium close-up portrait of {name}, {look}. "
               f"Facing the camera, mouth closed, natural expression, realistic skin, shallow depth of field, soft film lighting.")
-    return run_comfy(job, portrait_workflow(prompt, secrets.randbelow(2**32)), 25, ".png")
+    return zimage(job, prompt, (1024, 1024))
 
 def make_keyframe(job, shot, look, cast, speaker, span):
     """The scene as one still, drawn from the script: Z-Image follows a description far better than the video models."""
@@ -368,7 +216,7 @@ def make_keyframe(job, shot, look, cast, speaker, span):
     if speaker:
         prompt += f" {speaker} is in the foreground facing the camera, face clearly visible, speaking."
     prompt += " Realistic, natural skin, film grain, no text."
-    return run_comfy(job, portrait_workflow(prompt, secrets.randbelow(2**32), (1280, 720), "keyframe"), 25, ".png", span=span)
+    return zimage(job, prompt, (1280, 720), span)
 
 def data_uri(path, mime):
     import base64
@@ -376,35 +224,9 @@ def data_uri(path, mime):
 
 def fal_clip(job, key, prompt, seconds, engine, res):
     """MiniMax H3 on fal.ai animates the still and makes its own voices and sound, so mouths match the words."""
-    if not FAL_KEY:
-        raise RuntimeError("Clips need a fal.ai key. Add it as the fal_key secret in Runpod and connect it to the pod.")
     body = {"prompt": prompt[:2000], "image_url": data_uri(key, "image/png"), "duration": seconds, "resolution": res,
             "prompt_expansion_mode": "disabled"}
-    def fal(url, data=None):
-        req = urllib.request.Request(url, data=json.dumps(data).encode() if data else None, method="POST" if data else "GET",
-                                     headers={"Authorization": f"Key {FAL_KEY}", "Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=120) as r:
-                return json.load(r)
-        except urllib.error.HTTPError as e:
-            detail = e.read().decode(errors="replace")[:300]
-            print("fal error:", e.code, detail, flush=True)
-            raise RuntimeError("fal.ai turned this down: " + ("the key is wrong or out of credit." if e.code in (401, 403) else detail))
-    q = fal(f"https://queue.fal.run/{FAL_MODELS[engine]}", body)
-    t0 = time.time()
-    while True:
-        time.sleep(3)
-        job["progress"] = 0.2 + 0.8 * min(0.95, (time.time() - t0) / (20 + 8 * seconds))
-        st = fal(q["status_url"])
-        if st.get("status") == "COMPLETED":
-            break
-        if time.time() - t0 > 1200:
-            raise RuntimeError("fal.ai took over 20 minutes on this clip. Try again.")
-    url = fal(q["response_url"])["video"]["url"]
-    out = FILES / f"{uuid.uuid4().hex}.mp4"
-    with urllib.request.urlopen(url, timeout=300) as r, open(out, "wb") as f:
-        shutil.copyfileobj(r, f)
-    return out
+    return download(fal_run(FAL_MODELS[engine], body, job, (0.2, 1), 20 + 8 * seconds)["video"]["url"], ".mp4")
 
 def spoken(lines, cast):
     """The script's lines as H3 should say them, each with the voice the character was cast with."""
@@ -478,13 +300,22 @@ def stop_pod():
     pod = os.environ.get("RUNPOD_POD_ID")
     if not pod:
         return False
-    subprocess.Popen(["sh", "-c", f"sleep 2; runpodctl pod stop {pod} || runpodctl stop pod {pod}"])
+    def go():
+        time.sleep(2)
+        req = urllib.request.Request(f"https://rest.runpod.io/v1/pods/{pod}/stop", method="POST",
+                                     headers={"Authorization": f"Bearer {os.environ.get('RUNPOD_API_KEY', '')}"})
+        try:
+            urllib.request.urlopen(req, timeout=30)
+        except Exception as e:
+            print("couldn't stop the pod:", e, flush=True)
+    threading.Thread(target=go, daemon=True).start()
     return True
 
 def idle_watch():
     while True:
         time.sleep(60)
-        if all(q.empty() for q in LANES.values()) and not any(j["state"] == "busy" for j in JOBS.values()) and time.time() - last_activity > IDLE_STOP_MIN * 60:
+        if IDLE_STOP_MIN and all(q.empty() for q in LANES.values()) and not any(j["state"] == "busy" for j in JOBS.values()) \
+                and time.time() - last_activity > IDLE_STOP_MIN * 60:
             print(f"idle for {IDLE_STOP_MIN} min, stopping the pod", flush=True)
             if stop_pod():
                 return
@@ -538,17 +369,10 @@ async def logout(request: Request, response: Response):
 def me(request: Request):
     return {"email": user(request)}
 
-@app.get("/api/gpu")
-def gpu(request: Request):
+@app.get("/api/server")
+def server_info(request: Request):
     user(request)
-    return {"state": "running", "ratePerHour": RATE, "startedAt": int(STARTED * 1000), "idleStopMinutes": IDLE_STOP_MIN}
-
-@app.post("/api/gpu/stop")
-def gpu_stop(request: Request):
-    user(request)
-    if not stop_pod():
-        raise HTTPException(500, "Couldn't find this pod's id. Stop it from runpod.io.")
-    return {"state": "stopping"}
+    return {"idleStopMinutes": IDLE_STOP_MIN, "fal": bool(FAL_KEY)}
 
 @app.post("/api/script")
 def script(body: dict, request: Request):
@@ -560,47 +384,10 @@ def script(body: dict, request: Request):
     scene_len = min(max(int(body.get("sceneSeconds", 10)), 5), 15)
     return run_now("script", lambda j: write_script(idea, seconds, str(body.get("look", ""))[:100], scene_len))
 
-@app.post("/api/voice")
-def voice(body: dict, request: Request):
-    user(request)
-    lines = [{"who": str(l.get("who", ""))[:60], "text": str(l.get("text", ""))[:400]} for l in body.get("lines", [])][:6]
-    if not lines:
-        raise HTTPException(400, "This scene has no lines to voice.")
-    return {"url": url_of(run_now("voice", lambda j: make_voice(lines, body.get("cast", []))))}
-
 @app.get("/api/voices")
 def list_voices(request: Request):
     user(request)
-    return {"voices": voices(), "default": DEFAULT_CAST}
-
-@app.post("/api/voice/sample")
-def sample(body: dict, request: Request):
-    user(request)
-    voice = str(body.get("voice", ""))
-    if voice not in {v["id"] for v in voices()}:
-        raise HTTPException(400, "Pick a voice from the list.")
-    return {"url": url_of(run_now("voice", lambda j: voice_sample(voice)))}
-
-@app.post("/api/voices/clone")
-async def clone(request: Request):
-    user(request)
-    form = await request.form()
-    f, name = form.get("file"), str(form.get("name", "")).strip()
-    gender, age = str(form.get("gender", "")), str(form.get("age", ""))
-    if form.get("consent") != "yes":
-        raise HTTPException(400, "Confirm you have the speaker's permission (a parent's, for a child).")
-    if gender not in GENDERS or age not in AGES:
-        raise HTTPException(400, "Pick who the voice is: woman or man, and an age.")
-    if not f or not hasattr(f, "read"):
-        raise HTTPException(400, "Choose a recording.")
-    data = await f.read()
-    if len(data) > 15 * 1024 * 1024:
-        raise HTTPException(413, "Keep the recording under 15 MB; 10 to 20 seconds is plenty.")
-    try:
-        return {"id": add_clone(name, gender, age, data)}
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-
+    return {"voices": voices()}
 
 # ---------- films: one JSON file each, shared by everyone who signs in ----------
 

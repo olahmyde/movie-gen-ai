@@ -46,14 +46,11 @@ try:
     s, r = req("/api/login", {"email": "TEST@example.test", "password": "correct horse battery"})
     assert s == 200 and r["email"] == "test@example.test", r
     assert req("/api/me")[1]["email"] == "test@example.test"
-    assert req("/api/gpu")[1]["state"] == "running"
+    assert req("/api/server")[1]["idleStopMinutes"] >= 0
 
-    s, vs = req("/api/voices")
-    ids = [v["id"] for v in vs["voices"]]
-    assert "kokoro:af_heart" in ids and "cb:default" in ids, ids
-    assert req("/api/voice/sample", {"voice": "cb:../../users"})[0] == 400, "unknown voices are refused"
-    s, smp = req("/api/voice/sample", {"voice": "kokoro:bm_george"})
-    assert s == 200 and smp["url"].endswith(".wav"), smp
+    s, vs = req("/api/voices")  # the old voice library, so old casts can be described in words
+    assert s == 200 and "kokoro:af_heart" in [v["id"] for v in vs["voices"]], vs
+    assert req("/api/voice/sample", {"voice": "kokoro:bm_george"})[0] in (404, 405), "no local voices any more"
 
     # films are saved on the server and shared
     fid = "0b9c1a2e-1111-4a4a-9f9f-123456789abc"
@@ -64,22 +61,7 @@ try:
     req(f"/api/films/{fid}", method="DELETE")
     assert not req("/api/films")[1]["films"]
 
-    # a cloned voice joins the list with its tags; consent is required
-    wav = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=220:duration=3", "-f", "wav", "-"], capture_output=True, check=True).stdout
-    def multipart(fields, file):
-        b = "----mgtest"
-        parts = [f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode() for k, v in fields.items()]
-        parts.append(f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="v.wav"\r\nContent-Type: audio/wav\r\n\r\n'.encode() + file + b"\r\n")
-        return b"".join(parts) + f"--{b}--\r\n".encode(), f"multipart/form-data; boundary={b}"
-    body, ct = multipart({"name": "Grandad", "gender": "man", "age": "older"}, wav)
-    assert req("/api/voices/clone", body, ct)[0] == 400, "consent is required"
-    body, ct = multipart({"name": "Grandad", "gender": "man", "age": "older", "consent": "yes"}, wav)
-    s, cl = req("/api/voices/clone", body, ct)
-    assert s == 200 and cl["id"] == "cb:grandad", cl
-    g = next(v for v in req("/api/voices")[1]["voices"] if v["id"] == "cb:grandad")
-    assert g["gender"] == "man" and g["age"] == "older", g
-
-    # faces: generated (a GPU job) and uploaded
+    # faces: generated (on fal.ai, faked here) and uploaded
     s, pj = req("/api/portrait", {"name": "Jack", "look": "man in his forties, grey beard", "filmLook": "Night"})
     assert s == 200, pj
     while (st := req(f"/api/clip/{pj['id']}")[1])["state"] not in ("done", "error"):

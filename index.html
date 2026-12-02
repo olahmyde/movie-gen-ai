@@ -21,15 +21,10 @@
       <input class="title-input" id="title-input" type="text" maxlength="80" autocomplete="off" spellcheck="false">
       <span class="save" id="save-state" role="status"></span>
     </div>
-    <div class="gpu" id="gpu" role="status" aria-live="polite">
-      <span class="gpu__state" id="gpu-state">GPU stopped</span>
-      <span class="gpu__cost num" id="gpu-cost"></span>
-      <button class="btn btn--secondary" id="gpu-toggle" type="button">Start GPU</button>
-    </div>
     <button class="btn btn--text" id="sign-out" type="button">Sign out</button>
   </header>
 
-  <p class="demo" id="demo-note" hidden>Demo mode. Scripts, voices and clips are placeholders until the GPU server is connected.</p>
+  <p class="demo" id="demo-note" hidden>Demo mode. Scripts, voices and clips are placeholders until the studio server is connected.</p>
 
   <!-- The library: every film as a picture -->
   <main class="library" id="library" hidden aria-labelledby="library-h">
@@ -93,7 +88,7 @@
             </select>
           </label>
           <button class="btn btn--primary" type="submit" id="write-btn">Write the script</button>
-          <p class="hint" id="write-hint">Start the GPU to write the script.</p>
+          <p class="hint" id="write-hint" hidden></p>
         </form>
       </section>
 
@@ -166,9 +161,8 @@
       </div>
 
       <div class="empty" id="empty">
-        <p class="empty__lead">Four steps from an idea to a film you can download.</p>
+        <p class="empty__lead">Three steps from an idea to a film you can download.</p>
         <ol class="steps" id="steps">
-          <li data-step="gpu"><h2>Start the GPU</h2><p>Switch it on in the top bar. It bills by the hour until you stop it.</p></li>
           <li data-step="script"><h2>Describe the film</h2><p>Write the idea on the left. The script comes back as scenes, with lines for each character.</p></li>
           <li data-step="clips"><h2>Cast and make scenes</h2><p>Describe each character’s voice, then make every scene. H3 speaks the lines with the picture.</p></li>
           <li data-step="movie"><h2>Build the movie</h2><p>The clips are stitched into one MP4 you can watch here and download.</p></li>
