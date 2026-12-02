@@ -60,7 +60,7 @@ const api = (() => {
     deleteFilm: (id) => call(`/api/films/${id}`, undefined, "DELETE"),
     writeScript: (o) => call("/api/script", o),
     makeVoices: (scene, cast) => call("/api/voice", { lines: scene.lines, cast }),
-    // extra: { quality, cast, voiceUrl, speaker }; with a voice the server lip-syncs the scene's still to it
+    // extra: { engine, resolution, cast, lines }; H3 on fal.ai animates the scene's still and speaks the lines
     async makeClip(scene, onProgress, look, extra = {}) {
       const { id } = await call("/api/clip", { shot: scene.shot, look, seconds: scene.dur, ...extra });
       return { url: await poll(id, onProgress) };
@@ -81,9 +81,9 @@ const api = (() => {
   };
 
   let gpu = { state: "stopped", ratePerHour: 0.89, startedAt: null };
-  function splitScenes(seconds) {
-    const n = Math.max(2, Math.ceil(seconds / 5));
-    return Array.from({ length: n }, () => Math.max(2, Math.round(seconds / n)));
+  function splitScenes(seconds, len = 10) {
+    const n = Math.max(2, Math.ceil(seconds / len));
+    return Array.from({ length: n }, () => Math.max(3, Math.min(15, Math.round(seconds / n))));
   }
   const mock = {
     async signIn(email, password) {
@@ -116,12 +116,12 @@ const api = (() => {
     async gpuStatus() { return { ...gpu }; },
     async gpuStart() { gpu.state = "starting"; await wait(2500); gpu = { ...gpu, state: "running", startedAt: Date.now() }; return { ...gpu }; },
     async gpuStop() { await wait(600); gpu = { ...gpu, state: "stopped", startedAt: null }; return { ...gpu }; },
-    async writeScript({ idea, seconds, look }) {
+    async writeScript({ idea, seconds, sceneSeconds = 10, look }) {
       await wait(1800);
       const cast = [{ name: "Ada", voice: "kokoro:af_heart" }, { name: "Marcus", voice: "kokoro:am_michael" }];
       const beats = ["Arrival", "Recognition", "The old question", "What changed", "The offer", "Silence", "The answer", "Turning away", "Second thought", "Last light"];
       let t = 0;
-      const scenes = splitScenes(seconds).map((dur, i) => {
+      const scenes = splitScenes(seconds, sceneSeconds).map((dur, i) => {
         const s = { id: crypto.randomUUID(), title: beats[i % beats.length], start: t, dur, shot: `${look}. ${idea.slice(0, 120)}`, lines: [
           { who: cast[i % 2].name, text: i === 0 ? "I wasn't sure you'd come." : "Placeholder line, written by the model once the GPU is connected." },
         ] };

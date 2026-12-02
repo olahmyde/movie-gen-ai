@@ -52,20 +52,36 @@
           </label>
           <fieldset class="field">
             <legend>Length</legend>
-            <div class="seg seg--3">
+            <div class="seg seg--4">
               <label><input type="radio" name="length" value="30" checked><span>30 s</span></label>
               <label><input type="radio" name="length" value="60"><span>1 min</span></label>
               <label><input type="radio" name="length" value="120"><span>2 min</span></label>
+              <label><input type="radio" name="length" value="300"><span>5 min</span></label>
             </div>
           </fieldset>
           <fieldset class="field">
-            <legend>Clip quality</legend>
+            <legend>Scene length</legend>
             <div class="seg seg--3">
-              <label><input type="radio" name="quality" value="draft" checked><span>Draft</span></label>
-              <label><input type="radio" name="quality" value="final"><span>Final</span></label>
-              <label><input type="radio" name="quality" value="premium"><span>Premium</span></label>
+              <label><input type="radio" name="scenelen" value="5"><span>5 s</span></label>
+              <label><input type="radio" name="scenelen" value="10" checked><span>10 s</span></label>
+              <label><input type="radio" name="scenelen" value="15"><span>15 s</span></label>
             </div>
-            <p class="hint" id="quality-hint" aria-live="polite"></p>
+          </fieldset>
+          <fieldset class="field">
+            <legend>Video engine</legend>
+            <div class="seg seg--2">
+              <label><input type="radio" name="engine" value="turbo" checked><span>H3 Turbo</span></label>
+              <label><input type="radio" name="engine" value="max"><span>H3 Max</span></label>
+            </div>
+          </fieldset>
+          <fieldset class="field">
+            <legend>Resolution</legend>
+            <div class="seg seg--3">
+              <label><input type="radio" name="res" value="480P"><span>480p</span></label>
+              <label><input type="radio" name="res" value="768P" checked><span>768p</span></label>
+              <label><input type="radio" name="res" value="1080P"><span>1080p</span></label>
+            </div>
+            <p class="hint" id="cost-hint" aria-live="polite"></p>
           </fieldset>
           <label class="field">
             <span>Look</span>
@@ -108,15 +124,12 @@
               <span>Upload photo</span>
             </label>
           </div>
-          <p class="hint" id="face-hint">The face is used in every scene this character speaks in, so they stay the same person.</p>
-          <fieldset class="field">
-            <legend>Accent</legend>
-            <div class="seg seg--3">
-              <label><input type="radio" name="c-accent" value="American"><span>American</span></label>
-              <label><input type="radio" name="c-accent" value="British"><span>British</span></label>
-              <label><input type="radio" name="c-accent" value=""><span>Any</span></label>
-            </div>
-          </fieldset>
+          <p class="hint" id="face-hint">Scenes draw this character from the Look above, word for word, so keep it specific: age, face, hair, clothes. The face is your picture of them.</p>
+          <label class="field">
+            <span>Accent</span>
+            <input type="text" id="cast-accent" maxlength="40" list="accents" autocomplete="off" placeholder="Nigerian">
+            <datalist id="accents"><option value="American"><option value="British"><option value="Nigerian"><option value="Ghanaian"><option value="South African"><option value="Kenyan"><option value="Jamaican"><option value="Irish"><option value="Scottish"><option value="Australian"><option value="Indian"><option value="French"></datalist>
+          </label>
           <fieldset class="field">
             <legend>Voice</legend>
             <div class="seg seg--2">
@@ -134,16 +147,11 @@
             </div>
           </fieldset>
           <label class="field">
-            <span>Voice type</span>
-            <select id="cast-voice"></select>
+            <span>Sounds like</span>
+            <input type="text" id="cast-notes" maxlength="60" autocomplete="off" placeholder="Deep and calm, a little tired">
           </label>
-          <p class="hint" id="cast-empty" hidden></p>
-          <div class="cast__acts">
-            <button class="btn btn--secondary" type="button" id="cast-play">Play</button>
-            <button class="btn btn--primary" type="submit" id="cast-save">Save character</button>
-          </div>
-          <p class="hint" id="cast-current"></p>
-          <button class="btn btn--text cast__clone" type="button" id="clone-open">Clone a voice from a recording</button>
+          <p class="hint">H3 speaks each line in this voice, so mouths match the words.</p>
+          <button class="btn btn--primary" type="submit" id="cast-save">Save character</button>
         </form>
       </section>
     </aside>
@@ -162,7 +170,7 @@
         <ol class="steps" id="steps">
           <li data-step="gpu"><h2>Start the GPU</h2><p>Switch it on in the top bar. It bills by the hour until you stop it.</p></li>
           <li data-step="script"><h2>Describe the film</h2><p>Write the idea on the left. The script comes back as scenes, with lines for each character.</p></li>
-          <li data-step="clips"><h2>Cast and make scenes</h2><p>Give each character a voice, then make every scene’s voices and clip.</p></li>
+          <li data-step="clips"><h2>Cast and make scenes</h2><p>Describe each character’s voice, then make every scene. H3 speaks the lines with the picture.</p></li>
           <li data-step="movie"><h2>Build the movie</h2><p>The clips are stitched into one MP4 you can watch here and download.</p></li>
         </ol>
       </div>
@@ -204,7 +212,7 @@
       </div>
       <p class="shot__line"></p>
       <div class="shot__foot">
-        <span class="chips"><span class="chip" data-chip="voice"></span><span class="chip" data-chip="clip"></span></span>
+        <span class="chips"><span class="chip" data-chip="clip"></span></span>
         <button class="btn btn--secondary shot__next" type="button"></button>
       </div>
     </li>
@@ -230,44 +238,10 @@
         </label>
         <ul class="lines" id="sd-lines"></ul>
         <dl class="tasks">
-          <div class="task" id="sd-voice"><dt>Voices</dt><dd class="task__state"></dd><dd class="task__acts"><button class="btn btn--text" type="button" data-play-voice>Play</button><button class="btn btn--secondary" type="button" data-act="voice"></button></dd></div>
-          <div class="task" id="sd-clip"><dt>Clip</dt><dd class="task__state"></dd><dd class="task__acts"><button class="btn btn--secondary" type="button" data-act="clip"></button></dd></div>
+                    <div class="task" id="sd-clip"><dt>Clip</dt><dd class="task__state"></dd><dd class="task__acts"><button class="btn btn--secondary" type="button" data-act="clip"></button></dd></div>
         </dl>
       </div>
     </div>
-  </dialog>
-
-  <dialog class="sheet sheet--narrow" id="clone-dialog" aria-labelledby="clone-h">
-    <div class="sheet__head">
-      <h2 id="clone-h">Clone a voice</h2>
-      <button class="btn btn--secondary" type="button" id="clone-close">Close</button>
-    </div>
-    <form class="stack" id="clone-form">
-      <label class="field">
-        <span>Recording, 10 to 20 seconds of one person talking</span>
-        <input type="file" name="file" accept="audio/*" required>
-      </label>
-      <label class="field">
-        <span>Name for this voice</span>
-        <input type="text" name="name" maxlength="40" required>
-      </label>
-      <div class="pair">
-        <label class="field">
-          <span>Voice</span>
-          <select name="gender" required><option value="woman">Woman</option><option value="man">Man</option></select>
-        </label>
-        <label class="field">
-          <span>Age</span>
-          <select name="age" required><option value="child">Child</option><option value="young">Young</option><option value="adult" selected>Adult</option><option value="older">Older</option></select>
-        </label>
-      </div>
-      <label class="check">
-        <input type="checkbox" name="consent" value="yes" required>
-        <span>I have this person’s permission to copy their voice (a parent’s, for a child).</span>
-      </label>
-      <button class="btn btn--primary" type="submit" id="clone-btn">Add voice</button>
-      <p class="hint" id="clone-hint">The voice joins the list, chosen for the character you’re casting.</p>
-    </form>
   </dialog>
 
   <script src="api.js"></script>

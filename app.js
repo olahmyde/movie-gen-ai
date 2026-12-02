@@ -32,7 +32,13 @@ function busy(btn, label) {
 }
 
 /* ---------- Saving: every change to the open film reaches the server a moment later ---------- */
-function blankFilm() { return { id: crypto.randomUUID(), title: "Untitled film", idea: "", look: "", quality: "draft", cast: [], scenes: [], movie: null }; }
+function blankFilm() { return { id: crypto.randomUUID(), title: "Untitled film", idea: "", look: "", engine: "turbo", res: "768P", sceneLen: 10, cast: [], scenes: [], movie: null }; }
+
+/* ---------- H3 on fal.ai makes every clip. Per-second prices from fal's model pages, Dec 2026. ---------- */
+const RATES = { turbo: { "480P": 0.025, "768P": 0.04, "1080P": 0.08 }, max: { "480P": 0.05, "768P": 0.08, "1080P": 0.16 } };
+const ENGINE_NAME = { turbo: "H3 Turbo", max: "H3 Max" };
+const rate = (f = film()) => RATES[f.engine || "turbo"][f.res || "768P"];
+const money = (d) => (d < 1 ? `${Math.round(d * 100)}¢` : `$${d.toFixed(2)}`);
 
 let saveTimer = null, saving = Promise.resolve();
 function save() {
@@ -149,15 +155,16 @@ $("#idea-form").addEventListener("submit", async (e) => {
   const done = busy($("#write-btn"), "Writing the script");
   $("#empty").hidden = true; $("#final").hidden = true; $("#make-all").hidden = true;
   // Placeholder cards in the shape of what's coming
-  const n = Math.max(2, Math.ceil(Number(form.get("length")) / 5));
+  const n = Math.max(2, Math.ceil(Number(form.get("length")) / Number(form.get("scenelen"))));
   const list = $("#shots");
   list.setAttribute("aria-busy", "true");
   list.innerHTML = Array.from({ length: n }, () => `<li class="shot shot--ghost"><span class="frame shimmer"></span><span class="ghostline shimmer"></span><span class="ghostline ghostline--short shimmer"></span></li>`).join("");
   $("#board-meta").textContent = "Writing the scenes, shots and lines";
   try {
-    const s = await api.writeScript({ idea, seconds: Number(form.get("length")), look: form.get("look") });
+    const s = await api.writeScript({ idea, seconds: Number(form.get("length")), sceneSeconds: Number(form.get("scenelen")), look: form.get("look") });
     const named = cur.title !== "Untitled film" && cur.title !== "New film" ? cur.title : null; // a film you named keeps your name
-    Object.assign(cur, { idea, look: form.get("look"), quality: form.get("quality"), movie: null, ...s, scenes: s.scenes.map((x) => ({ ...x, voice: "none", clip: "none" })) });
+    Object.assign(cur, { idea, look: form.get("look"), engine: form.get("engine"), res: form.get("res"), sceneLen: Number(form.get("scenelen")),
+      movie: null, ...s, scenes: s.scenes.map((x) => ({ ...x, clip: "none" })) });
     if (named) cur.title = named;
     save();
   } catch (err) {
@@ -168,13 +175,21 @@ $("#idea-form").addEventListener("submit", async (e) => {
   list.setAttribute("aria-busy", "false");
   render(); renderGpu();
 });
-const QUALITY_HINT = {
-  draft: "Free on your GPU. About a minute a scene, 832×480. Voices come from your cast.",
-  final: "Free on your GPU. About four minutes a scene, 1280×720. Voices come from your cast.",
-  premium: "MiniMax H3 on fal.ai, about 15¢ a scene and under a minute. 1344×768, and H3 speaks the lines and adds the sound, so mouths match the words.",
-};
-const paintQuality = () => { $("#quality-hint").textContent = QUALITY_HINT[film().quality || "draft"]; };
-$$('input[name="quality"]').forEach((r) => r.addEventListener("change", () => { film().quality = r.value; save(); paintQuality(); renderBoard(); }));
+// What the film costs on H3: the whole runtime before a script, then what's left to make.
+function paintCost() {
+  const f = film(), r = rate(f), form = $("#idea-form");
+  const secs = f.scenes.length ? total(f.scenes) : Number(new FormData(form).get("length"));
+  const left = f.scenes.filter((s) => s.clip !== "done").reduce((a, s) => a + s.dur, 0);
+  $("#cost-hint").textContent = `${ENGINE_NAME[f.engine || "turbo"]} at ${(f.res || "768P").toLowerCase()}: ${money(r)} a second, about ${money(secs * r)} for the film`
+    + (f.scenes.length && left < secs ? `, ${money(left * r)} left to make.` : ".") + " Each remake costs the same as a first take.";
+}
+$$('input[name="engine"], input[name="res"], input[name="scenelen"], input[name="length"]').forEach((r) => r.addEventListener("change", () => {
+  const f = film();
+  if (r.name === "engine") f.engine = r.value;
+  if (r.name === "res") f.res = r.value;
+  if (r.name === "scenelen") f.sceneLen = Number(r.value);
+  save(); paintCost(); renderBoard();
+}));
 
 /* ---------- Cast: pick a character, narrow down, play, save ---------- */
 let castChar = null; // name of the character being cast
@@ -182,7 +197,9 @@ function renderCast() {
   const f = film();
   $("#cast").hidden = !f.cast.length;
   if (!f.cast.length) return;
-  f.cast.forEach((c, i) => { if (!voiceById(c.voice)) c.voice = defaultVoices[i % defaultVoices.length] || voiceList[0]?.id; });
+  f.cast.forEach((c) => { // films cast before H3 picked a library voice; keep what it sounded like
+    if (!c.sound) { const v = voiceById(c.voice); c.sound = { accent: v?.accent || "", gender: v?.gender || "", age: v?.age || "", notes: "" }; }
+  });
   if (!f.cast.some((c) => c.name === castChar)) castChar = f.cast[0].name;
   const sel = $("#cast-char");
   sel.innerHTML = "";
@@ -197,51 +214,22 @@ function paintFace(c) {
   if (c?.portrait) frame.prepend(Object.assign(document.createElement("img"), { src: c.portrait, alt: `${c.name}'s face` }));
   $("#face-make").textContent = c?.portrait ? "Try another face" : "Generate face";
 }
-// Set the filters to the character's current voice, then fill the voice list.
 function loadCastFilters() {
-  const c = film().cast.find((x) => x.name === castChar);
+  const c = castMember();
   paintFace(c);
   $("#cast-name").value = c?.name || "";
   $("#cast-look").value = c?.look || "";
-  const v = voiceById(c?.voice);
-  if (v) {
-    setRadio("c-accent", v.accent || "");
-    setRadio("c-gender", v.gender);
-    setRadio("c-age", v.age);
-  }
-  fillVoices(c?.voice);
+  $("#cast-accent").value = c?.sound?.accent || "";
+  $("#cast-notes").value = c?.sound?.notes || "";
+  setRadio("c-gender", c?.sound?.gender || "");
+  setRadio("c-age", c?.sound?.age || "");
 }
 const setRadio = (name, value) => $$(`input[name="${name}"]`).forEach((r) => (r.checked = r.value === value));
 const radio = (name) => $(`input[name="${name}"]:checked`)?.value ?? "";
-function fillVoices(keep) {
-  const accent = radio("c-accent"), gender = radio("c-gender"), age = radio("c-age");
-  const shown = voiceList.filter((v) => (!accent || !v.accent || v.accent === accent) && (!gender || v.gender === gender) && (!age || v.age === age));
-  const sel = $("#cast-voice");
-  sel.innerHTML = "";
-  shown.forEach((v) => sel.append(new Option(`${v.name}${v.engine !== "Kokoro" ? ` (${v.engine.toLowerCase()})` : ""}`, v.id, false, v.id === keep)));
-  const empty = $("#cast-empty");
-  empty.hidden = shown.length > 0;
-  empty.textContent = age === "child"
-    ? "No child voices yet: open voice models don’t include children. Clone one from a recording, with a parent’s permission."
-    : "No voice matches. Change the accent, voice or age, or clone one from a recording.";
-  sel.disabled = !shown.length;
-  prefetchSample(sel.value); // so Play is instant
-  $("#cast-play").disabled = !shown.length;
-  $("#cast-save").disabled = !shown.length;
-  const c = film().cast.find((x) => x.name === castChar);
-  $("#cast-current").textContent = c ? `${c.name} speaks as ${voiceById(c.voice)?.name || "nobody yet"}.` : "";
-}
 $("#cast-char").addEventListener("change", (e) => { castChar = e.target.value; loadCastFilters(); });
 $("#cast-look").addEventListener("change", (e) => { const c = castMember(); if (c) { c.look = e.target.value.trim(); save(); } });
 
-// A character's new face makes their lip-synced clips out of date.
-function setFace(c, url) {
-  c.portrait = url;
-  film().scenes.forEach((s) => {
-    if (s.clip === "done" && s.lipsync && s.lines[0]?.who === c.name) { s.clip = "none"; delete s.clipUrl; delete s.lipsync; film().movie = null; }
-  });
-  save(); paintFace(c); renderBoard(); renderReel();
-}
+function setFace(c, url) { c.portrait = url; save(); paintFace(c); }
 $("#face-make").addEventListener("click", async (e) => {
   const c = castMember();
   if (!c) return;
@@ -267,14 +255,9 @@ $("#face-upload").addEventListener("change", async (e) => {
   catch (err) { toast(`That photo didn't upload: ${err.message}`); }
   frame.classList.remove("shimmer");
 });
-$("#cast-form").addEventListener("change", (e) => {
-  if (e.target.name?.startsWith("c-")) fillVoices($("#cast-voice").value);
-  if (e.target.id === "cast-voice") prefetchSample(e.target.value);
-});
-$("#cast-play").addEventListener("click", (e) => hearVoice(e.currentTarget, $("#cast-voice").value));
 $("#cast-form").addEventListener("submit", (e) => {
   e.preventDefault();
-  const f = film(), c = castMember(), id = $("#cast-voice").value;
+  const f = film(), c = castMember();
   if (!c) return;
   const name = $("#cast-name").value.trim().replace(/\s+/g, " ");
   if (!name) { $("#cast-name").focus(); return toast("Give the character a name."); }
@@ -284,69 +267,25 @@ $("#cast-form").addEventListener("submit", (e) => {
     c.name = name; castChar = name;
   }
   c.look = $("#cast-look").value.trim();
-  if (id && c.voice !== id) { c.voice = id; markVoicesStale(c.name); }
+  const sound = { accent: $("#cast-accent").value.trim(), gender: radio("c-gender"), age: radio("c-age"), notes: $("#cast-notes").value.trim() };
+  if (JSON.stringify(sound) !== JSON.stringify(c.sound)) { c.sound = sound; markClipsStale(c.name); }
   save(); renderCast(); renderBoard();
   toast(`Saved ${c.name}.`);
 });
 
 let voicePlayer = null;
-const samples = new Map(); // voice id -> sample URL (or the pending request)
-function prefetchSample(voice) {
-  if (!voice || samples.has(voice) || api.demo) return;
-  const p = api.voiceSample(voice).then((url) => { samples.set(voice, url); new Audio(url).preload = "auto"; return url; })
-    .catch(() => samples.delete(voice));
-  samples.set(voice, p);
-}
-async function hearVoice(btn, voice) {
-  if (!voice || btn.getAttribute("aria-busy") === "true") return;
-  const ready = samples.get(voice);
-  if (typeof ready === "string") { voicePlayer?.pause(); voicePlayer = new Audio(ready); voicePlayer.play().catch(() => {}); return; }
-  const done = busy(btn, "Loading");
-  try {
-    const url = ready ? await ready : await api.voiceSample(voice);
-    if (url) samples.set(voice, url);
-    voicePlayer?.pause();
-    if (url) { voicePlayer = new Audio(url); voicePlayer.play().catch(() => {}); }
-    else say([{ text: "This is the browser's demo voice, not the real one." }]);
-  } catch (err) { toast(`That voice didn't load: ${err.message}`); }
-  done();
-}
 function say(lines) { // demo only, when there's no server
   if (!("speechSynthesis" in window)) return;
   speechSynthesis.cancel();
   lines.forEach((l) => speechSynthesis.speak(new SpeechSynthesisUtterance(l.text)));
 }
-// A character's new voice makes that character's scene voices out of date.
-function markVoicesStale(name) {
+// A character's new voice makes the clips they speak in out of date.
+function markClipsStale(name) {
   film().scenes.forEach((s) => {
-    if (s.voice === "done" && s.lines.some((l) => l.who === name)) { s.voice = "none"; delete s.voiceUrl; film().movie = null; }
+    if (s.clip === "done" && s.lines.some((l) => l.who === name)) { s.clip = "none"; delete s.clipUrl; film().movie = null; }
   });
-  renderBoard();
+  renderBoard(); renderReel();
 }
-
-$("#clone-open").addEventListener("click", () => {
-  const age = radio("c-age"), gender = radio("c-gender");
-  if (age) $('#clone-form [name="age"]').value = age;
-  if (gender) $('#clone-form [name="gender"]').value = gender;
-  $("#clone-dialog").showModal();
-});
-$("#clone-close").addEventListener("click", () => $("#clone-dialog").close());
-$("#clone-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const hint = $("#clone-hint"), done = busy($("#clone-btn"), "Adding the voice");
-  hint.dataset.tone = "";
-  try {
-    const id = await api.cloneVoice(new FormData(e.target));
-    voiceList = (await api.listVoices()).voices;
-    const c = film().cast.find((x) => x.name === castChar);
-    if (c) { c.voice = id; markVoicesStale(c.name); save(); }
-    e.target.reset();
-    $("#clone-dialog").close();
-    renderCast();
-    toast(`Added ${voiceById(id).name}${c ? ` and gave it to ${c.name}` : ""}. Press Play to hear it.`);
-  } catch (err) { hint.dataset.tone = "error"; hint.textContent = err.message; }
-  done();
-});
 
 /* ---------- Frames: black until there's a picture ---------- */
 function paintFrame(frame, s, { controls = false } = {}) {
@@ -374,9 +313,8 @@ function setBar(frame, p) { const bar = $(".frame__bar > span", frame); if (bar)
 /* ---------- Playback ---------- */
 let playback = null;
 function stopPlayback() { playback?.stop(); playback = null; }
-// Lip-synced and Premium clips carry their own soundtrack; the others play the scene's voice beside them.
-const ownSound = (s) => !!s.clipUrl && (s.lipsync || s.clipQuality === "premium");
-const isPremium = () => film().quality === "premium";
+// H3 clips carry their own voices and sound; clips from before H3 play the scene's voice beside them.
+const ownSound = (s) => !!s.clipUrl && (s.lipsync || ["premium", "h3"].includes(s.clipQuality));
 function voiceOf(s) {
   voicePlayer?.pause();
   if (ownSound(s)) return; // the clip speaks for itself
@@ -418,7 +356,7 @@ function render() {
   const f = film();
   $("#title-input").value = f.title;
   $("#idea").value = f.idea;
-  setRadio("quality", f.quality || "draft"); paintQuality();
+  setRadio("engine", f.engine || "turbo"); setRadio("res", f.res || "768P"); setRadio("scenelen", String(f.sceneLen || 10)); paintCost();
   $("#write-btn").textContent = f.scenes.length ? "Rewrite the script" : "Write the script";
   $("#empty").hidden = !!f.scenes.length;
   renderCast(); renderBoard(); renderSteps(); renderReel(); renderFinal();
@@ -427,11 +365,12 @@ function render() {
 function renderBoard() {
   const f = film();
   if (!f || $("#shots").getAttribute("aria-busy") === "true") return;
-  $("#board-meta").textContent = f.scenes.length ? `${f.scenes.length} scenes, ${fmt(total(f.scenes))}, ${{ final: "final quality", premium: "premium clips, about 15¢ each" }[f.quality] || "draft quality"}` : "";
+  $("#board-meta").textContent = f.scenes.length ? `${f.scenes.length} scenes, ${fmt(total(f.scenes))}, ${ENGINE_NAME[f.engine || "turbo"]} at ${(f.res || "768P").toLowerCase()}` : "";
+  paintCost();
   const ul = $("#shots");
   ul.innerHTML = "";
   f.scenes.forEach((s, i) => ul.append(shotCard(s, i)));
-  const todo = f.scenes.filter((s) => s.clip !== "done" || (!isPremium() && s.lines.length && s.voice !== "done")).length;
+  const todo = f.scenes.filter((s) => s.clip !== "done").length;
   const all = $("#make-all");
   all.hidden = !f.scenes.length || (!todo && !batchRunning);
   all.disabled = !running() || batchRunning;
@@ -440,10 +379,7 @@ function renderBoard() {
   if ($("#shot-dialog").open) paintSheet();
 }
 
-const CHIP = {
-  voice: { none: "Voice", busy: "Voice", done: "Voice", error: "Voice failed" },
-  clip: { none: "Clip", busy: "Clip", done: "Clip", error: "Clip failed" },
-};
+const CHIP = { none: "Clip", busy: "Clip", done: "Clip", error: "Clip failed" };
 function shotCard(s, i) {
   const li = $("#shot-tpl").content.firstElementChild.cloneNode(true);
   li.dataset.id = s.id;
@@ -452,23 +388,18 @@ function shotCard(s, i) {
   $(".shot__line", li).textContent = s.lines.length ? `${s.lines[0].who}: “${s.lines[0].text}”` : "No lines";
   s.face = film().cast.find((c) => c.name === s.lines[0]?.who)?.portrait;
   paintFrame($("[data-frame]", li), s);
-  for (const k of ["voice", "clip"]) {
-    const chip = $(`[data-chip="${k}"]`, li);
-    chip.textContent = CHIP[k][s[k]];
-    chip.dataset.state = s[k];
-  }
-  $('[data-chip="voice"]', li).hidden = isPremium() || !s.lines.length; // in Premium, H3 speaks the lines
+  const chip = $('[data-chip="clip"]', li);
+  chip.textContent = CHIP[s.clip]; chip.dataset.state = s.clip;
   $(".shot__open", li).setAttribute("aria-label", `Open ${s.title}`);
   $(".shot__open", li).addEventListener("click", () => openSheet(s.id));
-  // One next step per card: voices, then the clip, then watch it.
+  // One next step per card: make the clip, then watch it.
   const next = $(".shot__next", li);
-  const step = !isPremium() && s.voice !== "done" && s.lines.length ? "voice" : s.clip !== "done" ? "clip" : null;
-  if (s.voice === "busy" || s.clip === "busy") {
-    next.textContent = s.clip === "busy" ? "Rendering" : "Making voices"; next.disabled = true; next.setAttribute("aria-busy", "true");
-  } else if (step) {
-    next.textContent = step === "voice" ? (s.voice === "error" ? "Retry voices" : "Make voices") : (s.clip === "error" ? "Retry clip" : "Make clip");
+  if (s.clip === "busy") {
+    next.textContent = "Rendering"; next.disabled = true; next.setAttribute("aria-busy", "true");
+  } else if (s.clip !== "done") {
+    next.textContent = `${s.clip === "error" ? "Retry clip" : "Make clip"}, ${money(s.dur * rate())}`;
     next.disabled = !running();
-    next.addEventListener("click", () => runTask(s, step));
+    next.addEventListener("click", () => runTask(s));
   } else {
     next.textContent = "Watch";
     next.addEventListener("click", () => openSheet(s.id, true));
@@ -503,9 +434,7 @@ function paintSheet(full = false) {
       input.value = l.text;
       input.addEventListener("change", () => {
         l.text = input.value.trim() || l.text; input.value = l.text;
-        // new words need a new voice and clip
-        if (s.voice === "done") { s.voice = "none"; delete s.voiceUrl; }
-        if (s.clip === "done") { s.clip = "none"; delete s.clipUrl; delete s.lipsync; }
+        if (s.clip === "done") { s.clip = "none"; delete s.clipUrl; delete s.lipsync; } // new words need a new take
         film().movie = null; save(); renderBoard(); renderReel();
       });
       ul.append(li);
@@ -513,26 +442,17 @@ function paintSheet(full = false) {
   }
   if (playback?.frame !== $("#sd-frame")) paintFrame($("#sd-frame"), s);
   $("#sd-play").disabled = s.clip !== "done";
-  for (const k of ["voice", "clip"]) {
-    const row = $(k === "voice" ? "#sd-voice" : "#sd-clip");
-    const state = $(".task__state", row), btn = $(`[data-act="${k}"]`, row);
-    row.dataset.state = s[k];
-    state.textContent = { none: "Not made yet", busy: k === "voice" ? "Making" : "Rendering", done: "Ready", error: `Failed: ${s.err || "try again"}` }[s[k]];
-    state.dataset.tone = s[k];
-    btn.textContent = s[k] === "busy" ? (k === "voice" ? "Making voices" : "Rendering") : s[k] === "done" ? `Remake ${k === "voice" ? "voices" : "clip"}` : s[k] === "error" ? "Try again" : `Make ${k === "voice" ? "voices" : "clip"}`;
-    btn.disabled = !running() || s[k] === "busy";
-    if (s[k] === "busy") btn.setAttribute("aria-busy", "true"); else btn.removeAttribute("aria-busy");
-  }
-  $("#sd-voice [data-play-voice]").hidden = s.voice !== "done";
-  $("#sd-voice").hidden = isPremium() || !s.lines.length; // in Premium, H3 speaks the lines
-  if (isPremium() && s.clip === "none") $("#sd-clip .task__state").textContent = "Not made yet. About 15¢ a take.";
+  const row = $("#sd-clip"), state = $(".task__state", row), btn = $('[data-act="clip"]', row), cost = money(s.dur * rate());
+  row.dataset.state = s.clip; state.dataset.tone = s.clip;
+  state.textContent = { none: `Not made yet. About ${cost} a take.`, busy: "Rendering", done: `Ready. A remake costs about ${cost}.`, error: `Failed: ${s.err || "try again"}` }[s.clip];
+  btn.textContent = { none: "Make clip", busy: "Rendering", done: "Remake clip", error: "Try again" }[s.clip];
+  btn.disabled = !running() || s.clip === "busy";
+  if (s.clip === "busy") btn.setAttribute("aria-busy", "true"); else btn.removeAttribute("aria-busy");
 }
 $("#sd-close").addEventListener("click", () => $("#shot-dialog").close());
 $("#shot-dialog").addEventListener("close", () => { if (playback?.frame === $("#sd-frame")) stopPlayback(); });
 $("#sd-play").addEventListener("click", () => (playback?.frame === $("#sd-frame") ? stopPlayback() : play($("#sd-frame"), [sheetScene()], $("#sd-play"))));
-$("#sd-voice [data-play-voice]").addEventListener("click", () => voiceOf(sheetScene()));
-$('#sd-voice [data-act="voice"]').addEventListener("click", () => runTask(sheetScene(), "voice"));
-$('#sd-clip [data-act="clip"]').addEventListener("click", () => runTask(sheetScene(), "clip"));
+$('#sd-clip [data-act="clip"]').addEventListener("click", () => runTask(sheetScene()));
 $("#sd-shot").addEventListener("change", (e) => {
   const s = sheetScene();
   s.shot = e.target.value;
@@ -540,62 +460,45 @@ $("#sd-shot").addEventListener("change", (e) => {
   save(); renderBoard(); renderReel();
 });
 
-/* ---------- Making voices and clips ---------- */
-async function runTask(s, kind) {
+/* ---------- Making clips: a still from the script, then H3 animates it and speaks the lines ---------- */
+async function runTask(s) {
   const f = film();
-  if (!s || s[kind] === "busy") return;
-  s[kind] = "busy"; delete s.err;
+  if (!s || s.clip === "busy") return;
+  s.clip = "busy"; delete s.err; delete s.still;
   renderBoard(); renderReel();
+  const onProgress = (p, j) => {
+    if (j?.keyframe && s.still !== j.keyframe) { s.still = j.keyframe; renderBoard(); } // the scene's still, while it animates
+    setReel(s.id, p);
+    const card = $(`.shot[data-id="${s.id}"] [data-frame]`);
+    if (card) setBar(card, p);
+    if (sheetId === s.id) setBar($("#sd-frame"), p);
+  };
   try {
-    if (kind === "voice") {
-      s.voiceUrl = (await api.makeVoices(s, f.cast)).url;
-      if (s.lipsync && s.clip === "done") { s.clip = "none"; delete s.clipUrl; delete s.lipsync; }
-    }
-    else {
-      delete s.still;
-      const onProgress = (p, j) => {
-        if (j?.keyframe && s.still !== j.keyframe) { s.still = j.keyframe; renderBoard(); }  // the scene's still, while it animates
-        setReel(s.id, p);
-        const card = $(`.shot[data-id="${s.id}"] [data-frame]`);
-        if (card) setBar(card, p);
-        if (sheetId === s.id) setBar($("#sd-frame"), p);
-      };
-      const premium = f.quality === "premium";
-      if (!premium && s.lines.length && s.voice !== "done") {
-        s.clip = "none"; await runTask(s, "voice"); s.clip = "busy"; renderBoard();  // lip-sync needs the voice first
-        if (s.voice !== "done") throw new Error(s.err || "The voice failed, so the clip can't be lip-synced. Try again.");
-      }
-      const lipsync = !premium && !!(s.lines.length && s.voiceUrl);
-      s.clipUrl = (await api.makeClip(s, onProgress, f.look, {
-        quality: f.quality || "draft",
-        cast: f.cast.map((c) => ({ name: c.name, look: c.look || "", voice: c.voice || "" })),
-        lines: s.lines,
-        voiceUrl: lipsync ? s.voiceUrl : undefined,
-        speaker: lipsync ? s.lines[0].who : undefined,
-      })).url;
-      s.lipsync = lipsync; s.clipQuality = f.quality || "draft";
-    }
+    s.clipUrl = (await api.makeClip(s, onProgress, f.look, {
+      engine: f.engine || "turbo", resolution: f.res || "768P", lines: s.lines,
+      cast: f.cast.map((c) => ({ name: c.name, look: c.look || "", sound: c.sound || {} })),
+    })).url;
+    s.lipsync = false; s.clipQuality = "h3";
     f.movie = null; // anything new makes the built movie out of date
-    s[kind] = "done";
+    s.clip = "done";
   } catch (err) {
-    s[kind] = "error"; s.err = err.message;
+    s.clip = "error"; s.err = err.message;
   }
   save(); renderBoard(); renderSteps(); renderReel(); renderFinal();
 }
 
 let batchRunning = false;
 $("#make-all").addEventListener("click", async () => {
-  const f = film();
+  const f = film(), todo = f.scenes.filter((s) => s.clip !== "done" && s.clip !== "busy");
+  const secs = todo.reduce((a, s) => a + s.dur, 0);
+  if (!api.demo && !confirm(`Make ${todo.length} scenes on ${ENGINE_NAME[f.engine || "turbo"]} at ${(f.res || "768P").toLowerCase()}? About ${money(secs * rate(f))} on fal.ai.`)) return;
   batchRunning = true; renderBoard();
-  for (const kind of ["voice", "clip"]) {
-    for (const s of f.scenes) {
-      if (film() !== f || !running()) break;
-      if (s[kind] === "done" || s[kind] === "busy" || (kind === "voice" && (!s.lines.length || f.quality === "premium"))) continue;
-      await runTask(s, kind);
-    }
+  for (const s of todo) {
+    if (film() !== f || !running()) break;
+    await runTask(s);
   }
   batchRunning = false; renderBoard();
-  const left = f.scenes.filter((s) => s.voice === "error" || s.clip !== "done").length;
+  const left = f.scenes.filter((s) => s.clip !== "done").length;
   toast(left ? `${left} scenes still need work. Check the ones marked failed.` : "Every scene is made. Build the movie when you’re ready.");
 });
 
@@ -678,7 +581,7 @@ Promise.all([
     if (old.length) toast(`Moved ${old.length} film${old.length > 1 ? "s" : ""} from this browser to the studio.`);
   } catch {}
   // A job running when the page closed didn't finish here; show it as not made.
-  films.forEach((f) => f.scenes.forEach((s) => ["voice", "clip"].forEach((k) => { if (s[k] === "busy") s[k] = "none"; })));
+  films.forEach((f) => f.scenes.forEach((s) => { if (s.clip === "busy") s.clip = "none"; }));
   store.films = films.length ? films : [blankFilm()];
   let last = null;
   try { last = localStorage.getItem(CURRENT); } catch {}

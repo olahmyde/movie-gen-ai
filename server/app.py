@@ -24,9 +24,10 @@ VOICES = DATA / "voices"                                # optional reference cli
 OLLAMA = "http://127.0.0.1:11434"
 COMFY = "http://127.0.0.1:8188"
 FAL_KEY = os.environ.get("FAL_KEY", "").strip()  # Premium clips; set from a Runpod secret, never committed
-FAL_MODEL = "minimax/h3-max/image-to-video"        # $0.03 a second (fal.ai pricing page, Dec 2026)
+# H3 on fal.ai makes every clip: picture, voices and sound together. Per-second prices from fal's model pages, Dec 2026.
+FAL_MODELS = {"turbo": "minimax/h3-max-turbo/image-to-video", "max": "minimax/h3-max/image-to-video"}
+FAL_RATES = {"turbo": {"480P": 0.025, "768P": 0.04, "1080P": 0.08}, "max": {"480P": 0.05, "768P": 0.08, "1080P": 0.16}}
 COMFY_OUT = Path(os.environ.get("COMFY_OUTPUT", "/workspace/outputs"))
-COMFY_IN = Path(os.environ.get("COMFY_INPUT", "/workspace/runpod-slim/ComfyUI/input"))
 LLM = os.environ.get("MOVIEGEN_LLM", "qwen3:14b")
 RATE = float(os.environ.get("MOVIEGEN_RATE", "0.89"))   # $/hr shown in the app
 IDLE_STOP_MIN = int(os.environ.get("MOVIEGEN_IDLE_STOP_MIN", "30"))
@@ -166,7 +167,9 @@ SCRIPT_SCHEMA = {
     "type": "object", "required": ["title", "cast", "scenes"],
     "properties": {
         "title": {"type": "string"},
-        "cast": {"type": "array", "items": {"type": "object", "required": ["name", "look"], "properties": {"name": {"type": "string"}, "look": {"type": "string"}}}},
+        "cast": {"type": "array", "items": {"type": "object", "required": ["name", "look", "gender", "age", "accent"], "properties": {
+            "name": {"type": "string"}, "look": {"type": "string"}, "gender": {"type": "string", "enum": ["woman", "man"]},
+            "age": {"type": "string", "enum": ["child", "young", "adult", "older"]}, "accent": {"type": "string"}}}},
         "scenes": {"type": "array", "items": {"type": "object", "required": ["title", "shot", "lines"], "properties": {
             "title": {"type": "string"}, "shot": {"type": "string"},
             "lines": {"type": "array", "items": {"type": "object", "required": ["who", "text"], "properties": {"who": {"type": "string"}, "text": {"type": "string"}}}},
@@ -174,9 +177,9 @@ SCRIPT_SCHEMA = {
     },
 }
 
-def write_script(idea, seconds, look):
-    n = max(2, math.ceil(seconds / 5))            # Wan renders up to 5 s a clip, so a scene is at most 5 s
-    dur = max(2, round(seconds / n))
+def write_script(idea, seconds, look, scene_len=10):
+    n = max(2, math.ceil(seconds / scene_len))    # H3 makes clips of up to 15 s
+    dur = max(3, min(15, round(seconds / n)))
     if FAKE:
         time.sleep(float(os.environ.get("MOVIEGEN_FAKE_DELAY", "0")))
         out = {"title": idea[:40], "cast": [{"name": "Ada", "look": "woman in her thirties, short dark hair, green coat"}, {"name": "Marcus", "look": "man in his forties, grey beard, navy jacket"}],
@@ -184,20 +187,22 @@ def write_script(idea, seconds, look):
     else:
         prompt = (f"Write a short film of exactly {n} scenes, each about {dur} seconds on screen. Idea: {idea}\n"
                   f"Visual look: {look}.\nFor each scene give a short title, a one-paragraph shot description a video model "
-                  f"can render (subject, action, setting, camera, light; no dialogue in it), and at most one or two short spoken "
-                  f"lines that fit in {dur} seconds. When a scene has a line, its shot must show that character on camera, "
+                  f"can render (subject, action, setting, camera, light; no dialogue in it), and up to {max(1, dur // 4)} short spoken "
+                  f"lines that fit comfortably in {dur} seconds. When a scene has a line, its shot must show that character on camera, "
                   f"facing us and speaking it; a scene with nobody speaking has no lines. Two to four characters, each with a full name (first and last), and lines "
                   f"that call them by that name. For each character "
-                  f"give a one-line look (age, build, face, hair, clothes) and repeat it word for word whenever they appear in a shot. "
+                  f"give a one-line look (age, build, face, hair, clothes) and repeat it word for word whenever they appear in a shot, "
+                  f"and their voice: woman or man, child, young, adult or older, and an accent that suits the story. "
                   f"Title the film in five words or fewer.")
         r = post_json(f"{OLLAMA}/api/chat", {"model": LLM, "stream": False, "think": False, "format": SCRIPT_SCHEMA,
                                              "options": {"temperature": 0.8}, "keep_alive": 0,
                                              "messages": [{"role": "user", "content": prompt}]})
         out = json.loads(r["message"]["content"])
-    cast = [{"name": c["name"], "look": c.get("look", ""), "voice": DEFAULT_CAST[i % len(DEFAULT_CAST)]} for i, c in enumerate(out["cast"][:4])]
+    cast = [{"name": c["name"], "look": c.get("look", ""),
+             "sound": {"gender": c.get("gender", ""), "age": c.get("age", ""), "accent": c.get("accent", ""), "notes": ""}} for c in out["cast"][:4]]
     scenes, t = [], 0
     for s in out["scenes"][:n]:
-        scenes.append({"id": uuid.uuid4().hex, "title": s["title"], "shot": s["shot"], "lines": s["lines"][:2], "start": t, "dur": dur})
+        scenes.append({"id": uuid.uuid4().hex, "title": s["title"], "shot": s["shot"], "lines": s["lines"][:4], "start": t, "dur": dur})
         t += dur
     return {"title": out["title"], "cast": cast, "scenes": scenes}
 
@@ -291,35 +296,7 @@ def voice_sample(voice):
     return fake_wav(out) if FAKE else save_wav([speak(SAMPLE_TEXT, voice)], out)
 
 
-# ---------- clips (ComfyUI, Wan 2.2 TI2V 5B) ----------
-
-NEGATIVE = "blurry, low quality, distorted faces, extra limbs, text, watermark, subtitles, static frame"
-
-SIZES = {"draft": (832, 480), "final": (1280, 704)}  # draft renders about 3x faster
-
-def wan_workflow(prompt, frames, seed, quality="draft", image_name=None):
-    """Wan 2.2 5B; with image_name the clip starts from that still (image-to-video)."""
-    width, height = SIZES.get(quality, SIZES["draft"])
-    wf = {
-        "1": {"class_type": "UNETLoader", "inputs": {"unet_name": "wan2.2_ti2v_5B_fp16.safetensors", "weight_dtype": "default"}},
-        "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": "umt5_xxl_fp8_e4m3fn_scaled.safetensors", "type": "wan", "device": "default"}},
-        "3": {"class_type": "VAELoader", "inputs": {"vae_name": "wan2.2_vae.safetensors"}},
-        "4": {"class_type": "ModelSamplingSD3", "inputs": {"model": ["1", 0], "shift": 8}},
-        "5": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": prompt}},
-        "6": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": NEGATIVE}},
-        "7": {"class_type": "Wan22ImageToVideoLatent", "inputs": {"vae": ["3", 0], "width": width, "height": height, "length": frames, "batch_size": 1}},
-        "8": {"class_type": "KSampler", "inputs": {"model": ["4", 0], "positive": ["5", 0], "negative": ["6", 0], "latent_image": ["7", 0],
-                                                    "seed": seed, "steps": 20, "cfg": 5, "sampler_name": "uni_pc", "scheduler": "simple", "denoise": 1}},
-        "9": {"class_type": "VAEDecode", "inputs": {"samples": ["8", 0], "vae": ["3", 0]}},
-        "10": {"class_type": "CreateVideo", "inputs": {"images": ["9", 0], "fps": 24}},
-        "11": {"class_type": "SaveVideo", "inputs": {"video": ["10", 0], "filename_prefix": "moviegen/clip", "format": "mp4", "codec": "auto"}},
-    }
-    if image_name:
-        wf["12"] = {"class_type": "LoadImage", "inputs": {"image": image_name}}
-        wf["7"]["inputs"]["start_image"] = ["12", 0]
-    return wf
-
-CLIP_SECONDS_EXPECTED = {"draft": 80, "final": 240}  # ponytail: time-based progress; ComfyUI's websocket would be exact
+# ---------- stills on the GPU (ComfyUI, Z-Image Turbo); clips on fal.ai (MiniMax H3) ----------
 
 def run_comfy(job, workflow, expected_s, suffix, retried=False, span=(0, 1)):
     """Queue a workflow, report time-based progress within span, and return its first output file ending in suffix."""
@@ -351,17 +328,6 @@ def run_comfy(job, workflow, expected_s, suffix, retried=False, span=(0, 1)):
         if h.get("status", {}).get("completed"):
             raise RuntimeError("The model finished without a file. Try again.")
 
-def to_comfy_input(path):
-    """ComfyUI loads images and audio from its input folder; copy ours in under a unique name."""
-    COMFY_IN.mkdir(parents=True, exist_ok=True)
-    name = f"mg-{uuid.uuid4().hex[:10]}{path.suffix}"
-    shutil.copy(path, COMFY_IN / name)
-    return name
-
-def audio_seconds(path):
-    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)], capture_output=True, text=True)
-    return float(r.stdout.strip() or 0)
-
 def with_looks(shot, cast):
     """Put each named character's fixed look into the shot, so the video model draws the same person every time."""
     looks = [f"{c['name']} is {c['look']}" for c in cast if c.get("look") and c["name"].lower() in shot.lower()]
@@ -392,48 +358,7 @@ def make_portrait(job, name, look, film_look):
               f"Facing the camera, mouth closed, natural expression, realistic skin, shallow depth of field, soft film lighting.")
     return run_comfy(job, portrait_workflow(prompt, secrets.randbelow(2**32)), 25, ".png")
 
-# Lip-sync: Wan 2.2 S2V, wired as ComfyUI's own template (4-step LoRA, CFG 1, 77 frames a segment at 16 fps).
-S2V_SEG = 77
-def s2v_workflow(prompt, image_name, audio_name, segments, size, seed):
-    w, h = size
-    wf = {
-        "1": {"class_type": "UNETLoader", "inputs": {"unet_name": "wan2.2_s2v_14B_fp8_scaled.safetensors", "weight_dtype": "default"}},
-        "2": {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["1", 0], "lora_name": "wan2.2_t2v_lightx2v_4steps_lora_v1.1_high_noise.safetensors", "strength_model": 1}},
-        "3": {"class_type": "ModelSamplingSD3", "inputs": {"model": ["2", 0], "shift": 8}},
-        "4": {"class_type": "CLIPLoader", "inputs": {"clip_name": "umt5_xxl_fp8_e4m3fn_scaled.safetensors", "type": "wan", "device": "default"}},
-        "5": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["4", 0], "text": prompt}},
-        "6": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["4", 0], "text": NEGATIVE}},
-        "7": {"class_type": "VAELoader", "inputs": {"vae_name": "wan_2.1_vae.safetensors"}},
-        "8": {"class_type": "AudioEncoderLoader", "inputs": {"audio_encoder_name": "wav2vec2_large_english_fp16.safetensors"}},
-        "9": {"class_type": "LoadAudio", "inputs": {"audio": audio_name}},
-        "10": {"class_type": "AudioEncoderEncode", "inputs": {"audio_encoder": ["8", 0], "audio": ["9", 0]}},
-        "11": {"class_type": "LoadImage", "inputs": {"image": image_name}},
-        "12": {"class_type": "WanSoundImageToVideo", "inputs": {"positive": ["5", 0], "negative": ["6", 0], "vae": ["7", 0], "width": w, "height": h,
-               "length": S2V_SEG, "batch_size": 1, "audio_encoder_output": ["10", 0], "ref_image": ["11", 0]}},
-        "13": {"class_type": "KSampler", "inputs": {"model": ["3", 0], "positive": ["12", 0], "negative": ["12", 1], "latent_image": ["12", 2],
-               "seed": seed, "steps": 4, "cfg": 1, "sampler_name": "uni_pc", "scheduler": "simple", "denoise": 1}},
-    }
-    latent = ["13", 0]
-    for i in range(1, segments):  # each extension continues from everything so far
-        e, k, c = f"e{i}", f"k{i}", f"c{i}"
-        wf[e] = {"class_type": "WanSoundImageToVideoExtend", "inputs": {"positive": ["5", 0], "negative": ["6", 0], "vae": ["7", 0], "length": S2V_SEG,
-                 "video_latent": latent, "audio_encoder_output": ["10", 0], "ref_image": ["11", 0]}}
-        wf[k] = {"class_type": "KSampler", "inputs": {"model": ["3", 0], "positive": [e, 0], "negative": [e, 1], "latent_image": [e, 2],
-                 "seed": seed + i, "steps": 4, "cfg": 1, "sampler_name": "uni_pc", "scheduler": "simple", "denoise": 1}}
-        wf[c] = {"class_type": "LatentConcat", "inputs": {"samples1": latent, "samples2": [k, 0], "dim": "t"}}
-        latent = [c, 0]
-    wf["20"] = {"class_type": "VAEDecode", "inputs": {"samples": latent, "vae": ["7", 0]}}
-    wf["21"] = {"class_type": "ImageFromBatch", "inputs": {"image": ["20", 0], "batch_index": 3, "length": 4096}}  # drop the reference frames
-    wf["22"] = {"class_type": "CreateVideo", "inputs": {"images": ["21", 0], "fps": 16, "audio": ["9", 0]}}
-    wf["23"] = {"class_type": "SaveVideo", "inputs": {"video": ["22", 0], "filename_prefix": "moviegen/talk", "format": "mp4", "codec": "auto"}}
-    return wf
-
-S2V_SIZES = {"draft": (832, 480), "final": (1280, 720)}
-S2V_SECONDS_PER_SEGMENT = {"draft": 90, "final": 300}
-
-KEY_SIZES = {"draft": (1024, 576), "final": (1280, 720), "premium": (1280, 720)}
-
-def make_keyframe(job, shot, look, cast, speaker, quality, span):
+def make_keyframe(job, shot, look, cast, speaker, span):
     """The scene as one still, drawn from the script: Z-Image follows a description far better than the video models."""
     if FAKE:
         out = FILES / f"{uuid.uuid4().hex}.png"
@@ -443,17 +368,17 @@ def make_keyframe(job, shot, look, cast, speaker, quality, span):
     if speaker:
         prompt += f" {speaker} is in the foreground facing the camera, face clearly visible, speaking."
     prompt += " Realistic, natural skin, film grain, no text."
-    return run_comfy(job, portrait_workflow(prompt, secrets.randbelow(2**32), KEY_SIZES.get(quality, KEY_SIZES["draft"]), "keyframe"), 25, ".png", span=span)
+    return run_comfy(job, portrait_workflow(prompt, secrets.randbelow(2**32), (1280, 720), "keyframe"), 25, ".png", span=span)
 
 def data_uri(path, mime):
     import base64
     return f"data:{mime};base64," + base64.b64encode(Path(path).read_bytes()).decode()
 
-def fal_clip(job, key, prompt, seconds):
-    """Premium: MiniMax H3 Max on fal.ai animates the still and makes its own voices and sound, so mouths match the words."""
+def fal_clip(job, key, prompt, seconds, engine, res):
+    """MiniMax H3 on fal.ai animates the still and makes its own voices and sound, so mouths match the words."""
     if not FAL_KEY:
-        raise RuntimeError("Premium needs a fal.ai key. Add it as the FAL_KEY secret on the pod, then try again.")
-    body = {"prompt": prompt[:2000], "image_url": data_uri(key, "image/png"), "duration": seconds, "resolution": "768P",
+        raise RuntimeError("Clips need a fal.ai key. Add it as the fal_key secret in Runpod and connect it to the pod.")
+    body = {"prompt": prompt[:2000], "image_url": data_uri(key, "image/png"), "duration": seconds, "resolution": res,
             "prompt_expansion_mode": "disabled"}
     def fal(url, data=None):
         req = urllib.request.Request(url, data=json.dumps(data).encode() if data else None, method="POST" if data else "GET",
@@ -465,11 +390,11 @@ def fal_clip(job, key, prompt, seconds):
             detail = e.read().decode(errors="replace")[:300]
             print("fal error:", e.code, detail, flush=True)
             raise RuntimeError("fal.ai turned this down: " + ("the key is wrong or out of credit." if e.code in (401, 403) else detail))
-    q = fal(f"https://queue.fal.run/{FAL_MODEL}", body)
+    q = fal(f"https://queue.fal.run/{FAL_MODELS[engine]}", body)
     t0 = time.time()
     while True:
         time.sleep(3)
-        job["progress"] = 0.2 + 0.8 * min(0.95, (time.time() - t0) / 120)
+        job["progress"] = 0.2 + 0.8 * min(0.95, (time.time() - t0) / (20 + 8 * seconds))
         st = fal(q["status_url"])
         if st.get("status") == "COMPLETED":
             break
@@ -483,44 +408,31 @@ def fal_clip(job, key, prompt, seconds):
 
 def spoken(lines, cast):
     """The script's lines as H3 should say them, each with the voice the character was cast with."""
-    by_id = {v["id"]: v for v in voices()}
     out = []
     for l in lines:
         c = next((c for c in cast if c["name"] == l["who"]), {})
-        v = by_id.get(c.get("voice", ""), {})
+        v = c.get("sound") or {}
         sound = " ".join(x for x in (v.get("accent"), {"older": "older", "child": "child", "young": "young"}.get(v.get("age"), ""),
                                      {"woman": "woman", "man": "man"}.get(v.get("gender"), "")) if x)
+        if v.get("notes"):
+            sound = f"{sound}, {v['notes']}" if sound else v["notes"]
         how = f" ({sound} voice)" if sound else ""
         out.append(f'{l["who"]}{how} says: "{l["text"]}"')
     return " ".join(out)
 
-def make_clip(job, shot, look, seconds, quality="draft", cast=(), voice=None, speaker=None, lines=()):
-    """Every scene starts from a still of the script. With a voice, that still is lip-synced to it; otherwise it is animated."""
-    if quality == "premium" and lines:
-        speaker = lines[0]["who"]
-    key = make_keyframe(job, shot, look, cast, speaker if (voice or speaker) else None, quality, (0, 0.2))
+def make_clip(job, shot, look, seconds, cast=(), lines=(), engine="turbo", res="768P"):
+    """Every scene starts from a still of the script; H3 animates it and speaks the lines with the picture."""
+    speaker = lines[0]["who"] if lines else None
+    key = make_keyframe(job, shot, look, cast, speaker, (0, 0.2))
     job["keyframe"] = key
-    if quality == "premium" and not FAKE:
-        talk = f" {spoken(lines, cast)} Lips move in sync with the words; natural room sound." if lines else " Natural ambient sound, no speech."
-        return fal_clip(job, key, f"{look}. {with_looks(shot, cast)}{talk}", seconds)
-    if voice:
-        if FAKE:
-            out = FILES / f"{uuid.uuid4().hex}.mp4"
-            subprocess.run(["ffmpeg", "-loglevel", "error", "-loop", "1", "-i", str(key), "-i", str(voice), "-vf", "scale=640:360",
-                            "-shortest", "-pix_fmt", "yuv420p", str(out)], check=True)
-            return out
-        segments = max(1, min(4, math.ceil(audio_seconds(voice) / (S2V_SEG / 16))))
-        wf = s2v_workflow(f"{look}. {with_looks(shot, cast)} {speaker or 'The character'} speaks to the camera, lips moving with the words.",
-                          to_comfy_input(key), to_comfy_input(voice), segments, S2V_SIZES.get(quality, S2V_SIZES["draft"]), secrets.randbelow(2**31))
-        return run_comfy(job, wf, S2V_SECONDS_PER_SEGMENT.get(quality, 90) * segments, ".mp4", span=(0.2, 1))
-    frames = min(121, int(seconds * 24) + 1)
+    talk = f" {spoken(lines, cast)} They start speaking right away; lips move in sync with the words; natural room sound." if lines \
+        else " Natural ambient sound, no speech."
     if FAKE:
         out = FILES / f"{uuid.uuid4().hex}.mp4"
-        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", f"testsrc=size=640x352:rate=24:duration={seconds}",
-                        "-pix_fmt", "yuv420p", str(out)], check=True)
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-loop", "1", "-i", str(key), "-f", "lavfi", "-i", f"sine=duration={seconds}",
+                        "-t", str(seconds), "-vf", "scale=640:360", "-pix_fmt", "yuv420p", "-shortest", str(out)], check=True)
         return out
-    wf = wan_workflow(f"{look}. {with_looks(shot, cast)}", frames, secrets.randbelow(2**32), quality, to_comfy_input(key))
-    return run_comfy(job, wf, CLIP_SECONDS_EXPECTED.get(quality, 80), ".mp4", span=(0.2, 1))
+    return fal_clip(job, key, f"{look}. {with_looks(shot, cast)}{talk}", seconds, engine, res)
 
 
 # ---------- the movie (ffmpeg) ----------
@@ -644,8 +556,9 @@ def script(body: dict, request: Request):
     idea = str(body.get("idea", "")).strip()[:2000]
     if not idea:
         raise HTTPException(400, "Describe the film first.")
-    seconds = min(max(int(body.get("seconds", 30)), 10), 180)
-    return run_now("script", lambda j: write_script(idea, seconds, str(body.get("look", ""))[:100]))
+    seconds = min(max(int(body.get("seconds", 30)), 10), 600)
+    scene_len = min(max(int(body.get("sceneSeconds", 10)), 5), 15)
+    return run_now("script", lambda j: write_script(idea, seconds, str(body.get("look", ""))[:100], scene_len))
 
 @app.post("/api/voice")
 def voice(body: dict, request: Request):
@@ -727,17 +640,14 @@ def films_delete(fid: str, request: Request):
 def clip(body: dict, request: Request):
     user(request)
     shot, look = str(body.get("shot", ""))[:1500], str(body.get("look", ""))[:100]
-    seconds = min(max(float(body.get("seconds", 5)), 1), 5)
-    quality = body.get("quality") if body.get("quality") in ("final", "premium") else "draft"
-    cast = [{"name": str(c.get("name", ""))[:60], "look": str(c.get("look", ""))[:300], "voice": str(c.get("voice", ""))[:80]}
+    seconds = min(max(float(body.get("seconds", 5)), 1), 15)
+    engine = body.get("engine") if body.get("engine") in FAL_MODELS else "turbo"
+    res = body.get("resolution") if body.get("resolution") in ("480P", "768P", "1080P") else "768P"
+    sound = lambda d: {k: str(d.get(k, ""))[:60] for k in ("gender", "age", "accent", "notes")} if isinstance(d, dict) else {}
+    cast = [{"name": str(c.get("name", ""))[:60], "look": str(c.get("look", ""))[:300], "sound": sound(c.get("sound"))}
             for c in body.get("cast", [])[:6]]
     lines = [{"who": str(l.get("who", ""))[:60], "text": str(l.get("text", ""))[:300]} for l in body.get("lines", [])[:4] if isinstance(l, dict)]
-    try:
-        voice = file_of(body.get("voiceUrl"))
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    speaker = str(body.get("speaker", ""))[:60] or None
-    job = submit("clip", lambda j: make_clip(j, shot, look, seconds, quality, cast, voice, speaker, lines))
+    job = submit("clip", lambda j: make_clip(j, shot, look, seconds, cast, lines, engine, res))
     return {"id": job["id"]}
 
 @app.post("/api/portrait")
@@ -825,6 +735,5 @@ if __name__ == "__main__":
     for lane in LANES:
         threading.Thread(target=worker, args=(lane,), daemon=True).start()
     threading.Thread(target=idle_watch, daemon=True).start()
-    warm_voices()
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8000")), proxy_headers=True, forwarded_allow_ips="*")

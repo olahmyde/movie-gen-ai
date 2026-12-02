@@ -91,26 +91,22 @@ try:
     body = f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="f.png"\r\nContent-Type: image/png\r\n\r\n'.encode() + png + f"\r\n--{b}--\r\n".encode()
     s, up = req("/api/portrait/upload", body, f"multipart/form-data; boundary={b}")
     assert s == 200 and up["url"].endswith(".png"), up
-    assert req("/api/clip", {"shot": "x", "seconds": 3, "voiceUrl": "/files/../users.json"})[0] == 400, "files are checked"
+    s, film = req("/api/script", {"idea": "A keeper finds a letter.", "seconds": 30, "sceneSeconds": 10, "look": "Night"})
+    assert s == 200 and len(film["scenes"]) == 3 and film["scenes"][0]["dur"] == 10 and film["scenes"][1]["start"] == 10, film
 
-    s, film = req("/api/script", {"idea": "A keeper finds a letter.", "seconds": 12, "look": "Night"})
-    assert s == 200 and len(film["scenes"]) == 3 and film["scenes"][1]["start"] == film["scenes"][0]["dur"], film
-
-    for sc in film["scenes"]:
-        s, v = req("/api/voice", {"lines": sc["lines"], "cast": film["cast"]})
-        assert s == 200 and v["url"].endswith(".wav"), v
-        sc["voiceUrl"] = v["url"]
-        lip = sc is film["scenes"][0]  # the first scene lip-syncs its keyframe to the voice
-        s, j = req("/api/clip", {"shot": sc["shot"], "look": "Night", "seconds": sc["dur"], "cast": film["cast"],
-                                 **({"voiceUrl": sc["voiceUrl"], "speaker": "Ada"} if lip else {})})
+    for sc in film["scenes"]:  # H3 (faked here) makes each clip with its own voices and sound
+        cast = [{**c, "sound": {"gender": "woman", "age": "adult", "accent": "Nigerian", "notes": "warm"}} for c in film["cast"]]
+        s, j = req("/api/clip", {"shot": sc["shot"], "look": "Night", "seconds": sc["dur"], "cast": cast, "lines": sc["lines"],
+                                 "engine": "turbo", "resolution": "768P"})
         while True:
             s, st = req(f"/api/clip/{j['id']}")
             if st["state"] in ("done", "error"): break
             time.sleep(0.3)
         assert st["state"] == "done" and st["keyframe"].endswith(".png"), st
         sc["clipUrl"] = st["url"]
+    assert 'Ada (Nigerian woman, warm voice) says: "Test line."' == app.spoken([{"who": "Ada", "text": "Test line."}], cast)
 
-    s, m = req("/api/movie", {"scenes": [{"clipUrl": x["clipUrl"], "voiceUrl": x["voiceUrl"]} for x in film["scenes"]]})
+    s, m = req("/api/movie", {"scenes": [{"clipUrl": x["clipUrl"]} for x in film["scenes"]]})
     assert s == 200, m
     s, mp4 = req(m["url"])
     assert s == 200 and mp4[4:8] == b"ftyp", "movie is an mp4"
