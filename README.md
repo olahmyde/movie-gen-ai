@@ -8,7 +8,7 @@ There's no GPU to rent and no subscription: every model runs on [fal.ai](https:/
 
 | Step | Model | Cost (fal.ai, Dec 2026) |
 | --- | --- | --- |
-| Script and dialogue | A language model through fal's `any-llm` (Gemini 2.5 Flash by default) | $0.001 a script |
+| Script and dialogue | A language model through fal's `any-llm` (Claude Haiku 5.5 by default) | $0.001 a script |
 | A still of each scene, and character faces | Z-Image Turbo | $0.005 a megapixel |
 | Each scene's clip, with its voices and sound | MiniMax H3 Max Turbo or H3 Max, 5 to 15 s a clip | Turbo $0.025 / $0.04 / $0.08 a second at 480p / 768p / 1080p; Max costs double |
 | The movie | ffmpeg, on the server | free |

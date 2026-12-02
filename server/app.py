@@ -21,7 +21,7 @@ USERS = DATA / "users.json"
 FAL_KEY = os.environ.get("FAL_KEY", "").strip()  # from a Runpod secret, never committed
 # H3 on fal.ai makes every clip: picture, voices and sound together. Per-second prices from fal's model pages, Dec 2026.
 FAL_MODELS = {"turbo": "minimax/h3-max-turbo/image-to-video", "max": "minimax/h3-max/image-to-video"}
-LLM = os.environ.get("MOVIEGEN_LLM", "google/gemini-2.5-flash")  # through fal.ai's any-llm, $0.001 a request
+LLM = os.environ.get("MOVIEGEN_LLM", "anthropic/claude-haiku-5.5")  # through fal.ai's any-llm, $0.001 a request
 IDLE_STOP_MIN = int(os.environ.get("MOVIEGEN_IDLE_STOP_MIN", "30"))
 FAKE = os.environ.get("MOVIEGEN_FAKE") == "1"           # local testing without fal.ai
 FILES.mkdir(parents=True, exist_ok=True)
