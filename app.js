@@ -65,6 +65,55 @@ function remember() { try { localStorage.setItem(CURRENT, store.current); } catc
 /* ---------- Status ---------- */
 $("#sign-out").addEventListener("click", () => { api.signOut(); location.replace("login.html"); });
 
+/* ---------- Account: your password, and (for the owner) who can sign in ---------- */
+async function paintAccount() {
+  const { email, owner, people } = await api.me();
+  $("#ac-email").textContent = `Signed in as ${email}${owner ? ", the owner" : ""}`;
+  $("#people").hidden = !owner;
+  $("#people-list").replaceChildren(...people.map((p) => {
+    const li = document.createElement("li"), name = document.createElement("span");
+    name.textContent = p; li.append(name);
+    if (p === email) li.append(Object.assign(document.createElement("span"), { className: "hint", textContent: "You" }));
+    else {
+      const x = Object.assign(document.createElement("button"), { type: "button", className: "btn btn--text", textContent: "Remove" });
+      x.setAttribute("aria-label", `Remove ${p}`);
+      x.addEventListener("click", async () => {
+        if (!confirm(`Remove ${p}? They are signed out now and can't sign in again. The films stay.`)) return;
+        try { await api.removePerson(p); await paintAccount(); toast(`${p} can't sign in any more.`); } catch (err) { toast(err.message); }
+      });
+      li.append(x);
+    }
+    return li;
+  }));
+}
+$("#account-open").addEventListener("click", async () => {
+  $$("#account-dialog form").forEach((f) => { f.reset(); note(f, ""); });
+  $("#pw-show").checked = false; showPasswords();
+  try { await paintAccount(); $("#account-dialog").showModal(); } catch (err) { toast(err.message); }
+});
+const showPasswords = () => $$("#pw-now, #pw-new, #pp-pw").forEach((i) => (i.type = $("#pw-show").checked ? "text" : "password"));
+$("#pw-show").addEventListener("change", showPasswords);
+function note(form, text, tone = "") { const p = $(".hint", form); p.textContent = text; p.dataset.tone = tone; p.hidden = !text; }
+function accountForm(form, run) {
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const b = $("button", form);
+    b.disabled = true; note(form, "");
+    try { const done = await run(); form.reset(); note(form, done); } catch (err) { note(form, err.message, "error"); }
+    b.disabled = false;
+  });
+}
+accountForm($("#pw-form"), async () => {
+  await api.changePassword($("#pw-now").value, $("#pw-new").value);
+  return "Password changed. Any other device you were signed in on is now signed out.";
+});
+accountForm($("#person-form"), async () => {
+  const email = $("#pp-email").value.trim();
+  await api.addPerson(email, $("#pp-pw").value);
+  await paintAccount();
+  return `${email} can sign in now. They can change the password here themselves.`;
+});
+
 /* ---------- Library ---------- */
 function showLibrary(on) {
   stopPlayback();

@@ -44,6 +44,10 @@ const api = (() => {
       try { sessionStorage.setItem(SESSION, email); } catch {}
     },
     signOut() { try { sessionStorage.removeItem(SESSION); } catch {} call("/api/logout", {}).catch(() => {}); },
+    me: () => call("/api/me"),
+    changePassword: (current, next) => call("/api/password", { current, new: next }),
+    addPerson: (email, password) => call("/api/people", { email, password }),
+    removePerson: (email) => call(`/api/people/${encodeURIComponent(email)}`, undefined, "DELETE"),
     gpuStatus: () => call("/api/gpu"),
     async gpuStart() { return call("/api/gpu"); }, // if this page loads, the pod is already running
     async gpuStop() { await call("/api/gpu/stop", {}); return { state: "stopped" }; },
@@ -102,6 +106,10 @@ const api = (() => {
       try { sessionStorage.setItem(SESSION, email); } catch {}
     },
     signOut() { try { sessionStorage.removeItem(SESSION); } catch {} },
+    async me() { return { email: "you@example.com", owner: true, people: ["you@example.com"] }; },
+    async changePassword() { throw new Error("Passwords only change on the live studio."); },
+    async addPerson() { throw new Error("People are only added on the live studio."); },
+    async removePerson() {},
     async listVoices() {
       const v = [["kokoro:af_heart", "Heart", "woman", "adult", "American"], ["kokoro:af_sky", "Sky", "woman", "young", "American"],
         ["kokoro:am_michael", "Michael", "man", "adult", "American"], ["kokoro:am_santa", "Santa", "man", "older", "American"],

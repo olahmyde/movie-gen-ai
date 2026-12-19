@@ -57,6 +57,31 @@ def load_users():
     except FileNotFoundError:
         return {}
 
+SHORTEST = 10
+USERS_LOCK = threading.Lock()
+
+def change_users(change):
+    """change(users) edits the logins in place; the file is replaced whole, so it is never half written."""
+    with USERS_LOCK:
+        users = load_users()
+        change(users)
+        tmp = USERS.with_suffix(".tmp")
+        tmp.touch(0o600)
+        tmp.write_text(json.dumps(users, indent=2))
+        tmp.replace(USERS)
+
+def set_pw(email, pw):
+    salt, h = hash_pw(pw)
+    change_users(lambda users: users.update({email: {"salt": salt, "hash": h}}))  # an existing login keeps its position
+
+def owner():
+    """The first login ever made runs the studio: only it adds and removes people."""
+    return next(iter(load_users()), None)
+
+def sign_out_all(email, keep=None):
+    for t in [t for t, e in list(SESSIONS.items()) if e == email and t != keep]:
+        SESSIONS.pop(t, None)
+
 def check_pw(email, pw):
     u = load_users().get(email.lower())
     if not u:
@@ -590,7 +615,59 @@ async def logout(request: Request, response: Response):
 
 @app.get("/api/me")
 def me(request: Request):
-    return {"email": user(request)}
+    email = user(request)
+    boss = email == owner()
+    return {"email": email, "owner": boss, "people": list(load_users()) if boss else []}
+
+def long_enough(pw):
+    if len(pw) < SHORTEST:
+        raise HTTPException(400, f"Use at least {SHORTEST} characters for the password.")
+    if len(pw) > 200:
+        raise HTTPException(400, "Keep the password under 200 characters.")
+
+@app.post("/api/password")
+def password(body: dict, request: Request):
+    email, now = user(request), time.time()
+    key = f"pw:{email}"
+    n, t = FAILS.get(key, (0, now))
+    if n >= 5 and now - t < 600:
+        raise HTTPException(429, "Too many tries. Wait ten minutes.")
+    new = str(body.get("new", ""))
+    long_enough(new)
+    if not check_pw(email, str(body.get("current", ""))[:200]):
+        FAILS[key] = (n + 1, t) if n and now - t < 600 else (1, now)
+        raise HTTPException(400, "That isn't your current password.")
+    FAILS.pop(key, None)
+    set_pw(email, new)
+    sign_out_all(email, keep=request.cookies.get("mg_session"))  # anyone else using the old password is out
+    return {}
+
+def only_owner(request):
+    email = user(request)
+    if email != owner():
+        raise HTTPException(403, "Only the studio's owner can do that.")
+    return email
+
+@app.post("/api/people")
+def people_add(body: dict, request: Request):
+    only_owner(request)
+    email, pw = str(body.get("email", "")).strip().lower(), str(body.get("password", ""))
+    if len(email) > 200 or not re.fullmatch(r"[^\s@/]+@[^\s@/]+\.[^\s@/]+", email):
+        raise HTTPException(400, "Enter a full email address.")
+    if email in load_users():
+        raise HTTPException(400, "That person already has a login. To give them a new password, remove them and add them again.")
+    long_enough(pw)
+    set_pw(email, pw)
+    return {}
+
+@app.delete("/api/people/{email}")
+def people_remove(email: str, request: Request):
+    email = email.lower()
+    if email == only_owner(request):
+        raise HTTPException(400, "You can't remove your own login.")
+    change_users(lambda users: users.pop(email, None))
+    sign_out_all(email)
+    return {}
 
 @app.get("/api/server")
 def server_info(request: Request):
@@ -809,13 +886,9 @@ def static(path: str):
 
 def adduser(email):
     pw = getpass.getpass(f"Password for {email}: ")
-    if len(pw) < 10:
-        sys.exit("Use at least 10 characters.")
-    users = load_users()
-    salt, h = hash_pw(pw)
-    users[email.lower()] = {"salt": salt, "hash": h}
-    USERS.write_text(json.dumps(users, indent=2))
-    USERS.chmod(0o600)
+    if len(pw) < SHORTEST:
+        sys.exit(f"Use at least {SHORTEST} characters.")
+    set_pw(email.lower(), pw)
     print(f"Saved {email}.")
 
 

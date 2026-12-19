@@ -48,6 +48,29 @@ try:
     assert req("/api/me")[1]["email"] == "test@example.test"
     assert req("/api/server")[1]["idleStopMinutes"] >= 0
 
+    # the first login is the owner: it adds and removes people; everyone changes only their own password
+    def person():
+        return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    anon, wife, wife2 = person(), person(), person()
+    new = {"email": "Wife@example.test", "password": "a long enough one"}
+    assert req("/api/people", new, opener=anon)[0] == 401 and req("/api/password", {"current": "x", "new": "y" * 12}, opener=anon)[0] == 401
+    assert req("/api/people", {**new, "password": "short"})[0] == 400 and req("/api/people", {**new, "email": "nope"})[0] == 400
+    assert req("/api/people", new)[0] == 200 and req("/api/people", new)[0] == 400, "no silent overwrite"
+    for o in (wife, wife2):
+        assert req("/api/login", new, opener=o)[0] == 200
+    assert req("/api/me", opener=wife)[1] == {"email": "wife@example.test", "owner": False, "people": []}
+    assert req("/api/me")[1]["people"] == ["test@example.test", "wife@example.test"]
+    assert req("/api/people", {**new, "email": "c@example.test"}, opener=wife)[0] == 403
+    assert req("/api/people/test@example.test", method="DELETE", opener=wife)[0] == 403 and req("/api/people/test@example.test", method="DELETE")[0] == 400
+    assert req("/api/password", {"current": "wrong", "new": "another long one"}, opener=wife)[0] == 400
+    assert req("/api/password", {"current": new["password"], "new": "another long one"}, opener=wife)[0] == 200
+    assert req("/api/me", opener=wife)[0] == 200 and req("/api/me", opener=wife2)[0] == 401, "a new password signs out everywhere else"
+    assert req("/api/login", new, opener=wife2)[0] == 401 and req("/api/login", {**new, "password": "another long one"}, opener=wife2)[0] == 200
+    assert req("/api/password", {"current": "correct horse battery", "new": "owner new password"})[0] == 200 and req("/api/me")[1]["owner"], "the owner stays the owner"
+    assert req("/api/people/wife@example.test", method="DELETE")[0] == 200
+    assert req("/api/me", opener=wife)[0] == 401 and req("/api/login", {**new, "password": "another long one"}, opener=wife)[0] == 401, "removed at once"
+    assert app.USERS.stat().st_mode & 0o777 == 0o600, "only the server reads the logins"
+
     s, vs = req("/api/voices")  # the old voice library, so old casts can be described in words
     assert s == 200 and "kokoro:af_heart" in [v["id"] for v in vs["voices"]], vs
     assert req("/api/voice/sample", {"voice": "kokoro:bm_george"})[0] in (404, 405), "no local voices any more"

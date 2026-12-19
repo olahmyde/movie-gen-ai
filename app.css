@@ -55,14 +55,14 @@ body { min-height: 100dvh; display: grid; grid-template-rows: auto auto minmax(0
 .field { display: flex; flex-direction: column; gap: var(--space-xs); border: 0; margin: 0; padding: 0; min-width: 0; }
 .field > span, .field > legend { font-size: var(--text-sm); font-weight: 500; color: var(--color-muted); padding: 0; }
 .field > legend { margin-bottom: var(--space-xs); }
-textarea, select, input[type="text"] {
+textarea, select, input:is([type="text"], [type="email"], [type="password"]) {
   width: 100%; padding: var(--space-sm); background: var(--color-paper); color: var(--color-ink); border: var(--rule-hair) solid var(--color-line);
   border-radius: var(--radius-ctrl); line-height: 1.5; resize: vertical; transition: border-color var(--dur-micro) var(--ease-out);
 }
-select, input[type="text"] { min-height: 44px; }
+select, input:is([type="text"], [type="email"], [type="password"]) { min-height: 44px; }
 select { padding-block: 0; cursor: pointer; }
-textarea:hover, select:hover, input[type="text"]:hover { border-color: var(--color-ink-2); }
-textarea:focus-visible, select:focus-visible, input[type="text"]:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 0; }
+textarea:hover, select:hover, input:is([type="text"], [type="email"], [type="password"]):hover { border-color: var(--color-ink-2); }
+textarea:focus-visible, select:focus-visible, input:is([type="text"], [type="email"], [type="password"]):focus-visible { outline: 2px solid var(--color-focus); outline-offset: 0; }
 textarea::placeholder, input::placeholder { color: var(--color-muted); opacity: 1; }
 select:disabled { color: var(--color-muted); cursor: not-allowed; }
 .hint { font-size: var(--text-sm); color: var(--color-muted); }
@@ -321,6 +321,18 @@ select:disabled { color: var(--color-muted); cursor: not-allowed; }
 /* ---------- Dialogs ---------- */
 .sheet { width: calc(100% - 2 * var(--space-md)); max-width: 66rem; max-height: calc(100dvh - 2 * var(--space-md)); margin: auto; padding: var(--space-lg); border: 0; border-radius: var(--radius-panel); background: var(--color-paper-2); color: var(--color-ink); box-shadow: var(--shadow-card); /* taste-skill-ignore: a dialog floats */ }
 .sheet--wide { max-width: 76rem; background: var(--color-board); }
+.sheet--narrow { max-width: 34rem; }
+.account, .account form, .account section { display: flex; flex-direction: column; gap: var(--space-md); }
+.account { gap: var(--space-xl); }
+.account h3 { font-size: var(--text-lg); font-weight: 600; }
+.account .btn { align-self: flex-start; }
+.account__end { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); }
+.people { list-style: none; margin: 0; padding: 0; }
+.people li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); min-height: 44px; }
+.people li > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.people .btn { align-self: center; }
+.check { display: flex; align-items: center; gap: var(--space-xs); min-height: 44px; cursor: pointer; }
+.check input { width: 20px; height: 20px; min-height: 0; accent-color: var(--color-accent); }
 .sheet::backdrop { background: var(--color-backdrop); }
 .sheet__head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-md); margin-bottom: var(--space-lg); }
 .sheet__head h2 { font-size: var(--text-xl); font-weight: 700; }

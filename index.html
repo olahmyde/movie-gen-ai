@@ -49,7 +49,7 @@
     </div>
     <div class="bar__end">
       <button class="btn btn--quiet" id="films-btn" type="button" popovertarget="film-menu" aria-haspopup="true"><svg class="i" aria-hidden="true"><use href="#i-folder"/></svg><span>Films</span></button>
-      <button class="btn btn--quiet" id="sign-out" type="button">Sign out</button>
+      <button class="btn btn--quiet" id="account-open" type="button">Account</button>
     </div>
     <div class="menu" id="film-menu" popover>
       <button class="btn btn--primary" id="menu-new" type="button">New film</button>
@@ -246,6 +246,36 @@
   <dialog class="sheet sheet--wide" id="how-dialog" aria-label="How it works">
     <div class="sheet__head"><span></span><button class="btn btn--secondary" type="button" data-close>Close</button></div>
     <div id="how-copy"></div>
+  </dialog>
+
+  <dialog class="sheet sheet--narrow" id="account-dialog" aria-labelledby="ac-title">
+    <div class="sheet__head">
+      <div><h2 id="ac-title">Account</h2><p class="hint" id="ac-email"></p></div>
+      <button class="btn btn--secondary" type="button" data-close>Close</button>
+    </div>
+    <div class="account">
+      <form id="pw-form">
+        <h3>Change your password</h3>
+        <label class="field"><span>Current password</span><input type="password" id="pw-now" autocomplete="current-password" maxlength="200" required></label>
+        <label class="field"><span>New password, at least 10 characters</span><input type="password" id="pw-new" autocomplete="new-password" minlength="10" maxlength="200" required></label>
+        <p class="hint" role="status"></p>
+        <button class="btn btn--secondary" type="submit">Change password</button>
+      </form>
+      <section id="people" aria-labelledby="pp-title" hidden>
+        <h3 id="pp-title">People who can sign in</h3>
+        <ul class="people" id="people-list"></ul>
+        <form id="person-form">
+          <label class="field"><span>Their email</span><input type="email" id="pp-email" autocomplete="off" maxlength="200" required></label>
+          <label class="field"><span>A password for them, at least 10 characters</span><input type="password" id="pp-pw" autocomplete="new-password" minlength="10" maxlength="200" required></label>
+          <p class="hint" role="status"></p>
+          <button class="btn btn--secondary" type="submit">Add person</button>
+        </form>
+      </section>
+      <div class="account__end">
+        <label class="check"><input type="checkbox" id="pw-show"><span>Show passwords</span></label>
+        <button class="btn btn--secondary" id="sign-out" type="button">Sign out</button>
+      </div>
+    </div>
   </dialog>
 
   <dialog class="sheet" id="char-dialog" aria-labelledby="cd-title">
