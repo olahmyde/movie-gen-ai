@@ -75,10 +75,11 @@ const api = (() => {
       const { id } = await call("/api/portrait", { name, look, filmLook });
       return poll(id, onProgress, 1500);
     },
-    async uploadPortrait(file) {
+    uploadAudio(file) { return this.uploadPortrait(file, "/api/audio/upload"); },
+    async uploadPortrait(file, to = "/api/portrait/upload") {
       const form = new FormData();
       form.append("file", file);
-      const r = await fetch("/api/portrait/upload", { method: "POST", credentials: "same-origin", body: form });
+      const r = await fetch(to, { method: "POST", credentials: "same-origin", body: form });
       const data = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(data.detail || `The server answered ${r.status}.`);
       return data.url;
@@ -154,6 +155,7 @@ const api = (() => {
     },
     async makePlace() { await wait(1500); return null; },
     async makePortrait() { await wait(1500); return null; },
+    async uploadAudio(file) { return URL.createObjectURL(file); },
     async uploadPortrait(file) { return URL.createObjectURL(file); }, // demo: shown in this browser only
   };
 

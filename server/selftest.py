@@ -110,12 +110,24 @@ try:
     assert "indoors" in app.setting(nave) and app.setting(None) == ""
 
     # the writer's own pictures: image1 becomes the model's name for it, only used ones are sent, a face is not sent twice
-    mine = [{"n": 1, "file": "m.png"}, {"n": 2, "file": "dress.jpg"}, {"n": 3, "file": "unused.jpg"}]
-    text, refs = app.name_images("Maya from image1 wears the dress in Image 2, then image2 again; image 9 stays.", mine, app.references(fc, nave, 8), "@Image")
-    assert text == "Maya from @Image1 wears the dress in @Image4, then @Image4 again; image 9 stays.", text
+    mine = [{"name": "image1", "file": "m.png"}, {"name": "image2", "file": "dress.jpg"}, {"name": "image3", "file": "unused.jpg"}, {"name": "audio2", "file": "v.mp3"}]
+    text, refs, snd = app.name_images("Maya from image1, voiced as audio2, wears the dress in Image 2, then image2 again; image 9 stays.", mine, app.references(fc, nave, 8), "@Image")
+    assert snd == ["v.mp3"] and text == "Maya from @Image1, voiced as @Audio1, wears the dress in @Image4, then @Image4 again; image 9 stays.", text
     assert [str(r[2]) for r in refs] == ["m.png", "e.png", "n.png", "dress.jpg"] and "image2" not in app.guide(refs, "@Image"), refs
-    assert req("/api/clip", {"shot": "She holds image2.", "images": [{"n": 1, "url": up["url"]}]})[0] == 400, "a missing picture is said before paying"
-    assert req("/api/clip", {"shot": "She holds image1.", "images": [{"n": 1, "url": up["url"]}]})[0] == 200
+    assert req("/api/clip", {"shot": "She holds image2.", "images": [{"name": "image1", "url": up["url"]}]})[0] == 400, "a missing picture is said before paying"
+    assert req("/api/clip", {"shot": "She holds image1.", "images": [{"name": "image1", "url": up["url"]}]})[0] == 200
+    wav = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "sine=duration=40", "-f", "wav", "-"], capture_output=True, check=True).stdout
+    s, au = req("/api/audio/upload", body.replace(png, wav), f"multipart/form-data; boundary={b}")
+    assert s == 200 and au["url"].endswith(".mp3") and req("/api/audio/upload", body.replace(png, b"nope"), f"multipart/form-data; boundary={b}")[0] == 400, au
+    talk = {"shot": "She sounds like audio1.", "seconds": 4, "images": [{"name": "audio1", "url": au["url"]}]}
+    assert req("/api/clip", {**talk, "engine": "muse"})[0] == 200 and req("/api/clip", {**talk, "engine": "turbo"})[0] == 400, "audio needs Muse"
+    # a long description is filmed in the writer's own words, however the script model places the cuts
+    idea = 'Maya is image1. She waits… "Not today!" she says.\nRain starts; 3.5 minutes pass. Then Eli comes in. He sits.'
+    assert "".join(app.sentences(idea)) == idea
+    for starts in ([1], [1, 3, 5], [1, 1, 1], [1, 99, 2], [None, None, None]):
+        got = app.own_words(idea, starts)
+        assert len(got) == len(starts) and all(got) and "".join("".join(got).split()) == "".join(idea.split()), (starts, got)
+    assert app.own_words("One. Two.", [1, 2, 3]) is None
     clear = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black@0:s=64x64,format=rgba", "-frames:v", "1", "-f", "image2", "-c:v", "png", "-"], capture_output=True, check=True).stdout
     s, see = req("/api/portrait/upload", body.replace(png, clear), f"multipart/form-data; boundary={b}")
     px = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(app.file_of(see["url"])), "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True).stdout

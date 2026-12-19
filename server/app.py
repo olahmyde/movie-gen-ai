@@ -172,7 +172,7 @@ SCRIPT_SCHEMA = {
         "cast": CAST_SCHEMA,
         "places": PLACES_SCHEMA,
         "scenes": {"type": "array", "items": {"type": "object", "required": ["number", "title", "place", "who", "shot", "lines"], "properties": {
-            "number": {"type": "integer"}, "title": {"type": "string"}, "place": {"type": "string"}, "who": {"type": "array", "items": {"type": "string"}}, "shot": {"type": "string"},
+            "number": {"type": "integer"}, "first": {"type": "integer"}, "title": {"type": "string"}, "place": {"type": "string"}, "who": {"type": "array", "items": {"type": "string"}}, "shot": {"type": "string"},
             "lines": {"type": "array", "items": {"type": "object", "required": ["who", "text"], "properties": {"who": {"type": "string"}, "text": {"type": "string"}}}},
         }}},
     },
@@ -214,6 +214,20 @@ def breakdown(scenes, cast):
     return {"places": [as_place(p) for p in out["places"][:12]], "people": [as_cast(c) for c in out["people"][:4]],
             "scenes": [{"place": by.get(i + 1, {}).get("place", ""), "who": by.get(i + 1, {}).get("who", [])} for i in range(len(scenes))]}
 
+def sentences(text):
+    """The writer's text in pieces that join back into exactly the same text."""
+    return [p for p in re.findall(r'.+?(?:[.!?]+["”’)]*\s+|\n+|$)', text, re.S) if p]
+
+def own_words(idea, starts):
+    """Cuts the idea into scenes where the script says each one starts. Nothing is lost: every sentence is in exactly one scene."""
+    parts, n = sentences(idea), len(starts)
+    if len(parts) < n:
+        return None
+    at = [0]
+    for i, s in enumerate(starts[1:], 1):  # always forward, with at least one sentence left for each scene after it
+        at.append(min(max(int(s or 0) - 1, at[-1] + 1), len(parts) - (n - i)))
+    return ["".join(parts[a:b]).strip() for a, b in zip(at, at[1:] + [len(parts)])]
+
 def write_script(idea, seconds, look, scene_len=10, cast=(), images=()):
     n = max(1, math.ceil(seconds / scene_len))    # H3 makes clips of up to 15 s, Muse up to 30
     dur = max(4, min(30, round(seconds / n)))
@@ -224,9 +238,14 @@ def write_script(idea, seconds, look, scene_len=10, cast=(), images=()):
                "scenes": [{"title": f"Scene {i + 1}", "place": "Lighthouse room", "who": ["Ada"], "shot": idea, "lines": [{"who": "Ada", "text": "Test line."}]} for i in range(n)]}
     else:
         detailed = len(idea) > 300
+        # A long description is filmed in the writer's own words; asked to copy it, the script model cuts it to a fifth
+        verbatim = detailed and len(idea) / n >= 500
+        told = "\n".join(f"[{i + 1}] {p.strip()}" for i, p in enumerate(sentences(idea))) if verbatim else idea
         prompt = (f"Write a short film of exactly {n} scene{'s' if n > 1 else ''}, each about {dur} seconds on screen. Number them 1 to {n} and write all {n}.\n"
-                  f"Idea:\n<<<\n{idea}\n>>>\n"
-                  + ("The idea is detailed: the writer has already decided what happens. Keep all of it, in the writer's own order and words: every action, "
+                  f"Idea:\n<<<\n{told}\n>>>\n"
+                  + ("The idea is numbered by sentence. It is filmed in the writer's own words, so for each scene give first: the number of the sentence "
+                     "where that scene starts, in order, scene 1 at 1, shared out so each scene has about the same to show. Keep shot to one short sentence. " if verbatim else
+                     "The idea is detailed: the writer has already decided what happens. Keep all of it, in the writer's own order and words: every action, "
                      "object, gesture, camera move, light and sound goes into the shots, which may be as long as that needs. Put their dialogue in "
                      "lines, word for word. Do not shorten, summarise or replace anything; only divide it between the scenes"
                      + (". " if n > 1 else ", which here is one single scene. ") if detailed else "") +
@@ -237,15 +256,20 @@ def write_script(idea, seconds, look, scene_len=10, cast=(), images=()):
                   f"give a one-line look (age, build, face, hair, clothes) and repeat it word for word whenever they appear in a shot, "
                   f"and their voice: woman or man, child, young, adult or older, and an accent that suits the story. "
                   + (f"The film must use these characters, under exactly these names: {json.dumps(cast)}. Keep every look that is given. " if cast else "")
-                  + (f"The writer attached pictures, called {', '.join(f'image{n}' for n in images)}. You can't see them, so never guess what they show. "
+                  + (f"The writer attached pictures or sounds, called {', '.join(images)}. You can't see or hear them, so never guess what they are. "
                      "Wherever the writer uses one of those names, keep it in the shot exactly as written, every time. When the writer says a picture is "
-                     "a character or a place, that one's look starts with the words \"exactly as in image1\" (with the right number), followed only by what "
+                     "a character (as in \"Maya is image1\") or a place, that one's look starts with the words \"exactly as in image1\" (with the right number), followed only by what "
                      "the writer adds. " if images else "")
                   + PLACES_HOW + WHO_HOW + "Each shot happens in that one place and names its characters. Never describe the inside and the "
                   "outside of a building in the same shot. "
                   + ("A scene this long needs two or three beats in its shot, in order. " if dur > 15 else "")
                   + "Title the film in five words or fewer.")
         out = ask_json("You write short films for a video model.", SCRIPT_SCHEMA, prompt)
+        shots = own_words(idea, [s.get("first") for s in out["scenes"][:n]]) if verbatim else None
+        for s, shot in zip(out["scenes"], shots or []):
+            s["shot"] = shot
+            if QUOTED.search(shot):  # what they say is already in the writer's words
+                s["lines"] = []
     cast = [as_cast(c) for c in out["cast"][:6]]
     scenes, t = [], 0
     for s in out["scenes"][:n]:
@@ -257,6 +281,7 @@ def write_script(idea, seconds, look, scene_len=10, cast=(), images=()):
 
 # ---------- stills and faces: Z-Image Turbo on fal.ai, about half a cent each ----------
 
+QUOTED = re.compile(r'["“][^"”]{2,}["”]')
 TITLES = {"pastor", "father", "mother", "sister", "doctor", "nurse", "captain", "officer", "grandma", "grandpa", "uncle", "auntie", "chief"}
 
 def named(c, shot, cast):
@@ -321,7 +346,7 @@ def make_keyframe(job, shot, look, people, speaker, span, place=None, images=())
     if speaker:
         prompt += f" {speaker} is in the foreground facing the camera, face clearly visible, speaking."
     prompt += " Realistic, natural skin, film grain, no text."
-    prompt, refs = name_images(prompt, images, references(people, place, 3), "reference image ")
+    prompt, refs, _ = name_images(prompt, images, references(people, place, 3), "reference image ")
     if not refs:
         return zimage(job, prompt, (1280, 720), span)
     r = fal_run("fal-ai/nano-banana/edit", {"prompt": (guide(refs, "Reference image ") + " " + prompt)[:50000],
@@ -347,18 +372,22 @@ def guide(refs, tag):
         out.append("Where the text names a picture, copy what it shows faithfully: the same person, object, clothes or place.")
     return " ".join(out)
 
-MENTION = re.compile(r"@?\bimage ?(\d{1,2})\b", re.I)
+MENTION = re.compile(r"@?\b(image|audio) ?(\d{1,2})\b", re.I)
+called = lambda m: (m[1] + m[2]).lower().replace(" ", "")
 
 def name_images(text, images, refs, tag):
-    """The writer's own pictures: image1 in the text becomes the model's name for it, and only pictures the text uses are sent."""
-    files, refs, at = {i["n"]: i["file"] for i in images}, list(refs), {}
-    for n in dict.fromkeys(int(m) for m in MENTION.findall(text)):
-        if n in files:  # the same file may already be someone's face
-            same = next((i for i, r in enumerate(refs) if str(r[2]) == str(files[n])), None)
+    """The writer's own pictures and sounds: image1 in the text becomes the model's name for it, and only the ones the text uses are sent."""
+    files, refs, sounds, at = {i["name"]: i["file"] for i in images}, list(refs), [], {}
+    for name in dict.fromkeys(called(m) for m in MENTION.finditer(text)):
+        if name in files and name.startswith("audio"):
+            sounds.append(files[name])
+            at[name] = f"@Audio{len(sounds)}"
+        elif name in files:  # the same file may already be someone's face
+            same = next((i for i, r in enumerate(refs) if str(r[2]) == str(files[name])), None)
             if same is None:
-                refs.append(("image", f"image{n}", files[n]))
-            at[n] = len(refs) if same is None else same + 1
-    return MENTION.sub(lambda m: f"{tag}{at[int(m[1])]}" if int(m[1]) in at else m[0], text), refs
+                refs.append(("image", name, files[name]))
+            at[name] = f"{tag}{len(refs) if same is None else same + 1}"
+    return MENTION.sub(lambda m: at.get(called(m), m[0]), text), refs, sounds
 
 def data_uri(path):
     import base64, mimetypes
@@ -371,40 +400,46 @@ def fal_clip(job, key, prompt, seconds, engine, res):
             "prompt_expansion_mode": "disabled"}
     return download(fal_run(FAL_MODELS[engine], body, job, (0.2, 1), 20 + 8 * seconds)["video"]["url"], ".mp4")
 
-def muse_clip(job, prompt, seconds, refs):
+def muse_clip(job, prompt, seconds, refs, sounds=()):
     """Meta's Muse Video 2 on fal.ai makes the scene straight from the pictures: no still in between."""
-    prompt = f"{guide(refs, '@Image')} {prompt}".strip()
+    heard = "Use each named sound as the text says: a voice keeps its sound but speaks the words written here, music plays under the scene. " if sounds else ""
+    prompt = f"{guide(refs, '@Image')} {heard}{prompt}".strip()
     if len(prompt) > 32000:
         raise ValueError(f"This scene is too long for Muse by {len(prompt) - 32000:,} characters. Shorten the shot a little.")
     body = {"prompt": prompt, "duration": max(4, round(seconds)), "resolution": "720p", "aspect_ratio": "16:9"}
     if refs:
         body["reference_image_urls"] = [data_uri(p) for _, _, p in refs]
-    kind = "reference-to-video" if refs else "text-to-video"
+    if sounds:
+        body["reference_audio_urls"] = [data_uri(p) for p in sounds]
+    kind = "reference-to-video" if refs or sounds else "text-to-video"
     return download(fal_run(f"{FAL_MODELS['muse']}/{kind}", body, job, (0, 1), 60 + 8 * seconds)["video"]["url"], ".mp4")
+
+def voice(c):
+    """How a character was cast to sound, in words: "Nigerian woman, warm"."""
+    v = c.get("sound") or {}
+    out = " ".join(x for x in (v.get("accent"), {"older": "older", "child": "child", "young": "young"}.get(v.get("age"), ""),
+                               {"woman": "woman", "man": "man"}.get(v.get("gender"), "")) if x)
+    return ", ".join(x for x in (out, v.get("notes")) if x)
 
 def spoken(lines, cast):
     """The script's lines as the video model should say them, each with the voice the character was cast with."""
     out = []
     for l in lines:
-        c = next((c for c in cast if c["name"] == l["who"]), {})
-        v = c.get("sound") or {}
-        sound = " ".join(x for x in (v.get("accent"), {"older": "older", "child": "child", "young": "young"}.get(v.get("age"), ""),
-                                     {"woman": "woman", "man": "man"}.get(v.get("gender"), "")) if x)
-        if v.get("notes"):
-            sound = f"{sound}, {v['notes']}" if sound else v["notes"]
+        sound = voice(next((c for c in cast if c["name"] == l["who"]), {}))
         how = f" ({sound} voice)" if sound else ""
         out.append(f'{l["who"]}{how} says: "{l["text"]}"')
     return " ".join(out)
 
 def make_clip(job, shot, look, seconds, cast=(), lines=(), engine="turbo", res="768P", place=None, who=(), images=()):
     people = present(shot, lines, cast, who)
-    said = re.search(r'["“][^"”]{2,}["”]', shot)  # someone writing the whole scene themselves puts the words in the shot
+    said = QUOTED.search(shot)  # someone writing the whole scene themselves puts the words in the shot
     talk = f" {spoken(lines, cast)} They start speaking right away; lips move in sync with the words; natural room sound." if lines \
-        else " The quoted words are spoken aloud, lips in sync; natural room sound." if said else " Natural ambient sound, no speech."
+        else (" The quoted words are spoken aloud, lips in sync; natural room sound."
+              + "".join(f" {c['name']} has a {v} voice." for c in people if (v := voice(c)))) if said else " Natural ambient sound, no speech."
     prompt = f"{look}. {with_looks(shot, people)}{setting(place)}{talk}"
     if engine == "muse" and not FAKE:
-        prompt, refs = name_images(prompt, images, references(people, place, 8), "@Image")
-        return muse_clip(job, prompt, seconds, refs)
+        prompt, refs, sounds = name_images(prompt, images, references(people, place, 8), "@Image")
+        return muse_clip(job, prompt, seconds, refs, sounds)
     key = make_keyframe(job, shot, look, people, lines[0]["who"] if lines else None, (0, 0.2), place, images)
     job["keyframe"] = key
     if FAKE:
@@ -412,8 +447,8 @@ def make_clip(job, shot, look, seconds, cast=(), lines=(), engine="turbo", res="
         subprocess.run(["ffmpeg", "-loglevel", "error", "-loop", "1", "-i", str(key), "-f", "lavfi", "-i", f"sine=duration={seconds}",
                         "-t", str(seconds), "-vf", "scale=640:360", "-pix_fmt", "yuv420p", "-shortest", str(out)], check=True)
         return out
-    have = {i["n"] for i in images}  # H3 only sees the still, where those pictures already are
-    prompt = MENTION.sub(lambda m: "the picture" if int(m[1]) in have else m[0], prompt)
+    have = {i["name"] for i in images}  # H3 only sees the still, where those pictures already are
+    prompt = MENTION.sub(lambda m: "the picture" if called(m) in have else m[0], prompt)
     return fal_clip(job, key, prompt, seconds, engine, res)
 
 
@@ -495,8 +530,8 @@ url_of = lambda p: f"/files/{p.name}"
 @app.middleware("http")
 async def json_only_writes(request: Request, call_next):
     # A cross-site form can't send JSON, so this plus SameSite cookies blocks CSRF.
-    # The one upload route takes a file, and its session cookie is SameSite=Strict.
-    if (request.method in ("POST", "PUT") and request.url.path.startswith("/api/") and request.url.path not in ("/api/voices/clone", "/api/portrait/upload")
+    # The upload routes take a file, and the session cookie is SameSite=Strict.
+    if (request.method in ("POST", "PUT") and request.url.path.startswith("/api/") and request.url.path not in ("/api/voices/clone", "/api/portrait/upload", "/api/audio/upload")
             and "application/json" not in request.headers.get("content-type", "")):
         return Response('{"detail":"Send JSON."}', 415, media_type="application/json")
     return await call_next(request)
@@ -540,7 +575,8 @@ def server_info(request: Request):
     user(request)
     return {"idleStopMinutes": IDLE_STOP_MIN, "fal": bool(FAL_KEY)}
 
-IMAGES = 8  # pictures someone can attach to a film; with 10 faces and a place that stays under Muse's 20
+REFERENCES, SOUNDS = 10, 5  # attached to one film, images and audio together; with 8 faces and a place that stays under Muse's 20 pictures, and 5 is its most for audio
+NAME = re.compile(r"(image|audio)\d{1,2}")
 LONGEST = 20000  # characters someone can write in one box; Muse itself takes 32,000 with the cast and lines added
 def whole(text, what):
     """Says so when a text is too long, instead of quietly cutting it."""
@@ -557,7 +593,7 @@ def script(body: dict, request: Request):
     seconds = min(max(int(body.get("seconds", 30)), 10), 600)
     scene_len = min(max(int(body.get("sceneSeconds", 10)), 5), 30)
     cast = [{"name": str(c.get("name", ""))[:60], "look": str(c.get("look", ""))[:1500]} for c in body.get("cast") or [] if isinstance(c, dict)][:6]
-    images = [int(n) for n in body.get("images") or [] if str(n).isdigit()][:IMAGES]
+    images = [str(n) for n in body.get("images") or [] if NAME.fullmatch(str(n))][:REFERENCES]
     # A job, like the clips: a long script can take longer than the 100 seconds Runpod's link allows
     return {"id": submit("script", lambda j: write_script(idea, seconds, str(body.get("look", ""))[:100], scene_len, cast, images))["id"]}
 
@@ -643,11 +679,17 @@ def clip(body: dict, request: Request):
              "face": own_file(c.get("portrait"))} for c in body.get("cast", [])[:10]]
     lines = [{"who": str(l.get("who", ""))[:60], "text": str(l.get("text", ""))[:1000]} for l in body.get("lines", [])[:12] if isinstance(l, dict)]
     place, who = clean_place(body.get("place")), [str(n)[:60] for n in body.get("who") or []][:10]
-    images = [{"n": int(i["n"]), "file": own_file(i.get("url"))} for i in body.get("images") or []
-              if isinstance(i, dict) and str(i.get("n", "")).isdigit() and own_file(i.get("url"))][:IMAGES]
-    lost = {int(n) for n in re.findall(r"\bimage(\d{1,2})\b", shot, re.I)} - {i["n"] for i in images}
-    if lost:  # say it before anyone pays for a clip without its picture
-        raise HTTPException(400, f"The shot mentions image{min(lost)}, but there is no picture with that name. Add it, or take the name out.")
+    images = [{"name": i["name"], "file": own_file(i.get("url"))} for i in body.get("images") or []
+              if isinstance(i, dict) and NAME.fullmatch(str(i.get("name", ""))) and own_file(i.get("url"))][:REFERENCES]
+    used = {n.lower() for n in re.findall(r"\b(?:image|audio)\d{1,2}\b", shot, re.I)}
+    lost = sorted(used - {i["name"] for i in images})
+    if lost:  # say it before anyone pays for a clip without its reference
+        raise HTTPException(400, f"The prompt mentions {lost[0]}, but nothing with that name is attached. Add it, or take the name out.")
+    heard = [n for n in used if n.startswith("audio")]
+    if heard and engine != "muse":
+        raise HTTPException(400, "Audio references only work with Muse Video 2. Switch this scene to Muse, or take the audio out of the prompt.")
+    if len(heard) > SOUNDS:
+        raise HTTPException(400, f"One scene can use {SOUNDS} audio references at most.")
     job = submit("clip", lambda j: make_clip(j, shot, look, seconds, cast, lines, engine, res, place, who, images))
     return {"id": job["id"]}
 
@@ -677,6 +719,25 @@ async def portrait_upload(request: Request):
                         "[b]drawbox=c=white:t=fill:replace=1[w];[w][a]overlay=format=auto,format=yuvj420p", str(out)], check=True)
     except subprocess.CalledProcessError:
         raise HTTPException(400, "That file isn't a photo we can read. Try a JPG or PNG.")
+    finally:
+        raw.unlink(missing_ok=True)
+    return {"url": url_of(out)}
+
+@app.post("/api/audio/upload")
+async def audio_upload(request: Request):
+    user(request)
+    f = (await request.form()).get("file")
+    if not f or not hasattr(f, "read"):
+        raise HTTPException(400, "Choose an audio file.")
+    data = await f.read()
+    if len(data) > 25 * 1024 * 1024:
+        raise HTTPException(413, "Keep the audio under 25 MB.")
+    raw, out = FILES / f"{uuid.uuid4().hex}.upload", FILES / f"{uuid.uuid4().hex}.mp3"
+    raw.write_bytes(data)
+    try:  # Muse listens to the first 30 seconds
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(raw), "-vn", "-t", "30", "-ac", "2", "-b:a", "160k", str(out)], check=True)
+    except subprocess.CalledProcessError:
+        raise HTTPException(400, "That file isn't audio we can read. Try an MP3, WAV or M4A.")
     finally:
         raw.unlink(missing_ok=True)
     return {"url": url_of(out)}
