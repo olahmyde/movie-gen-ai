@@ -73,7 +73,17 @@ try:
     body = f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="f.png"\r\nContent-Type: image/png\r\n\r\n'.encode() + png + f"\r\n--{b}--\r\n".encode()
     s, up = req("/api/portrait/upload", body, f"multipart/form-data; boundary={b}")
     assert s == 200 and up["url"].endswith(".png"), up
+    def answer(i):
+        while (st := req(f"/api/clip/{i}")[1])["state"] not in ("done", "error"):
+            time.sleep(0.2)
+        return st["data"]
+    long = "Maya walks in. " * 1200  # 18,000 characters, kept whole
+    s, one = req("/api/script", {"idea": long, "seconds": 30, "sceneSeconds": 30, "look": "Night"})
+    one = answer(one["id"])
+    assert len(one["scenes"]) == 1 and one["scenes"][0]["dur"] == 30 and one["scenes"][0]["shot"] == long.strip(), "one long scene, nothing cut"
+    assert req("/api/script", {"idea": "x" * 20001})[0] == 400 and req("/api/clip", {"shot": "x" * 20001})[0] == 400, "too long is said, not cut"
     s, film = req("/api/script", {"idea": "A keeper finds a letter.", "seconds": 30, "sceneSeconds": 10, "look": "Night"})
+    film = answer(film["id"])
     assert s == 200 and len(film["scenes"]) == 3 and film["scenes"][0]["dur"] == 10 and film["scenes"][1]["start"] == 10, film
 
     for sc in film["scenes"]:  # H3 (faked here) makes each clip with its own voices and sound
@@ -107,6 +117,7 @@ try:
         time.sleep(0.2)
     assert st["state"] == "done", st
     s, bd = req("/api/breakdown", {"scenes": [{"title": "A", "shot": "Ada waits.", "lines": []}], "cast": [{"name": "Ada"}]})
+    bd = answer(bd["id"])
     assert s == 200 and len(bd["scenes"]) == 1 and bd["scenes"][0]["place"] == bd["places"][0]["name"], bd
     s, j = req("/api/clip", {"shot": "Ada waits.", "seconds": 30, "engine": "muse", "place": {**film["places"][0], "picture": st["url"]}, "who": ["Ada"], "cast": cast})
     while (st := req(f"/api/clip/{j['id']}")[1])["state"] not in ("done", "error"):

@@ -118,13 +118,26 @@ def fal_run(model, body, job=None, span=(0, 1), expected_s=60):
     def call(url, data=None):
         req = urllib.request.Request(url, data=json.dumps(data).encode() if data else None, method="POST" if data else "GET",
                                      headers={"Authorization": f"Key {FAL_KEY}", "Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=120) as r:
-                return json.load(r)
-        except urllib.error.HTTPError as e:
-            detail = e.read().decode(errors="replace")[:300]
-            print("fal error:", model, e.code, detail, flush=True)
-            raise RuntimeError("fal.ai turned this down: " + ("the key is wrong or out of credit." if e.code in (401, 403) else detail))
+        for left in (range(5, -1, -1) if data is None else (0,)):  # only checks are retried: sending the job again would pay twice
+            try:
+                with urllib.request.urlopen(req, timeout=120) as r:
+                    return json.load(r)
+            except urllib.error.HTTPError as e:
+                if left and (e.code >= 500 or e.code == 429):
+                    time.sleep(3)
+                    continue
+                detail = e.read().decode(errors="replace")
+                print("fal error:", model, e.code, detail[:600], flush=True)
+                try:  # fal says what's wrong in detail[].msg
+                    d = json.loads(detail)["detail"]
+                    detail = d if isinstance(d, str) else " ".join(x["msg"] for x in d)
+                except (ValueError, KeyError, TypeError):
+                    pass
+                raise RuntimeError("fal.ai turned this down: " + ("the key is wrong or out of credit." if e.code in (401, 403) else detail[:300]))
+            except (urllib.error.URLError, TimeoutError, ConnectionError):
+                if not left:
+                    raise RuntimeError("The studio couldn't reach fal.ai. Try again in a minute.")
+                time.sleep(3)
     q = call(f"https://queue.fal.run/{model}", body)
     t0 = time.time()
     while True:
@@ -158,8 +171,8 @@ SCRIPT_SCHEMA = {
         "title": {"type": "string"},
         "cast": CAST_SCHEMA,
         "places": PLACES_SCHEMA,
-        "scenes": {"type": "array", "items": {"type": "object", "required": ["title", "place", "who", "shot", "lines"], "properties": {
-            "title": {"type": "string"}, "place": {"type": "string"}, "who": {"type": "array", "items": {"type": "string"}}, "shot": {"type": "string"},
+        "scenes": {"type": "array", "items": {"type": "object", "required": ["number", "title", "place", "who", "shot", "lines"], "properties": {
+            "number": {"type": "integer"}, "title": {"type": "string"}, "place": {"type": "string"}, "who": {"type": "array", "items": {"type": "string"}}, "shot": {"type": "string"},
             "lines": {"type": "array", "items": {"type": "object", "required": ["who", "text"], "properties": {"who": {"type": "string"}, "text": {"type": "string"}}}},
         }}},
     },
@@ -174,8 +187,13 @@ BREAKDOWN_SCHEMA = {
 
 def ask_json(role, schema, prompt, temperature=0.8):
     system = f"{role} Answer with one JSON object and nothing else, matching this JSON schema: {json.dumps(schema)}"
-    text = fal_run("fal-ai/any-llm", {"model": LLM, "system_prompt": system, "prompt": prompt, "temperature": temperature})["output"]
-    return json.loads(text[text.index("{"):text.rindex("}") + 1])  # models sometimes wrap JSON in a code fence
+    for left in (2, 1, 0):
+        text = fal_run("fal-ai/any-llm", {"model": LLM, "system_prompt": system, "prompt": prompt, "temperature": temperature, "max_tokens": 32000})["output"] or ""
+        try:
+            return json.loads(text[text.index("{"):text.rindex("}") + 1], strict=False)  # models sometimes wrap JSON in a code fence
+        except ValueError:  # now and then a quote in the dialogue breaks the JSON; asking again (a tenth of a cent) fixes it
+            print("script came back broken:", repr(text[-200:]), flush=True)
+    raise RuntimeError("The script writer's answer was garbled three times. Try again.")
 
 as_cast = lambda c: {"name": c["name"], "look": c.get("look", ""),
                      "sound": {"gender": c.get("gender", ""), "age": c.get("age", ""), "accent": c.get("accent", ""), "notes": ""}}
@@ -197,7 +215,7 @@ def breakdown(scenes, cast):
             "scenes": [{"place": by.get(i + 1, {}).get("place", ""), "who": by.get(i + 1, {}).get("who", [])} for i in range(len(scenes))]}
 
 def write_script(idea, seconds, look, scene_len=10, cast=()):
-    n = max(2, math.ceil(seconds / scene_len))    # H3 makes clips of up to 15 s, Muse up to 30
+    n = max(1, math.ceil(seconds / scene_len))    # H3 makes clips of up to 15 s, Muse up to 30
     dur = max(4, min(30, round(seconds / n)))
     if FAKE:
         time.sleep(float(os.environ.get("MOVIEGEN_FAKE_DELAY", "0")))
@@ -205,11 +223,16 @@ def write_script(idea, seconds, look, scene_len=10, cast=()):
                "places": [{"name": "Lighthouse room", "inside": True, "look": "round white room, iron stairs"}],
                "scenes": [{"title": f"Scene {i + 1}", "place": "Lighthouse room", "who": ["Ada"], "shot": idea, "lines": [{"who": "Ada", "text": "Test line."}]} for i in range(n)]}
     else:
-        prompt = (f"Write a short film of exactly {n} scenes, each about {dur} seconds on screen. Idea: {idea}\n"
+        detailed = len(idea) > 300
+        prompt = (f"Write a short film of exactly {n} scene{'s' if n > 1 else ''}, each about {dur} seconds on screen. Number them 1 to {n} and write all {n}.\n"
+                  f"Idea:\n<<<\n{idea}\n>>>\n"
+                  + ("The idea is detailed: the writer has already decided what happens. Keep all of it, in the writer's own order and words: every action, "
+                     "object, gesture, camera move, light and sound goes into the shots, which may be as long as that needs. Put their dialogue in "
+                     "lines, word for word. Do not shorten, summarise or replace anything; only divide it between the scenes"
+                     + (". " if n > 1 else ", which here is one single scene. ") if detailed else "") +
                   f"Visual look: {look}.\nFor each scene give a short title, a one-paragraph shot description a video model "
-                  f"can render (subject, action, setting, camera, light; no dialogue in it), and up to {max(1, dur // 4)} short spoken "
-                  f"lines that fit comfortably in {dur} seconds. When a scene has a line, its shot must show that character on camera, "
-                  f"facing us and speaking it; a scene with nobody speaking has no lines. Two to four characters, each with a full name (first and last), and lines "
+                  f"can render (subject, action, setting, camera, light; no dialogue in it), and {'every line the writer wrote' if detailed else f'up to {max(1, dur // 4)} short spoken lines that fit comfortably in {dur} seconds'}. When a scene has a line, its shot must show that character on camera, "
+                  f"facing us and speaking it; a scene with nobody speaking has no lines. {'The characters of the idea' if detailed else 'Two to four characters'}, each with a full name (first and last), and lines "
                   f"that call them by that name. Everyone who speaks is in the cast. For each character "
                   f"give a one-line look (age, build, face, hair, clothes) and repeat it word for word whenever they appear in a shot, "
                   f"and their voice: woman or man, child, young, adult or older, and an accent that suits the story. "
@@ -223,7 +246,7 @@ def write_script(idea, seconds, look, scene_len=10, cast=()):
     scenes, t = [], 0
     for s in out["scenes"][:n]:
         scenes.append({"id": uuid.uuid4().hex, "title": s["title"], "shot": s["shot"], "place": s.get("place", ""),
-                       "who": s.get("who", []), "lines": s["lines"][:6], "start": t, "dur": dur})
+                       "who": s.get("who", []), "lines": s["lines"][:12], "start": t, "dur": dur})
         t += dur
     return {"title": out["title"], "cast": cast, "places": [as_place(p) for p in out.get("places", [])[:12]], "scenes": scenes}
 
@@ -297,7 +320,7 @@ def make_keyframe(job, shot, look, people, speaker, span, place=None):
     refs = references(people, place, 3)
     if not refs:
         return zimage(job, prompt, (1280, 720), span)
-    r = fal_run("fal-ai/nano-banana/edit", {"prompt": (guide(refs, "Reference image ") + " " + prompt)[:4000],
+    r = fal_run("fal-ai/nano-banana/edit", {"prompt": (guide(refs, "Reference image ") + " " + prompt)[:50000],
                                             "image_urls": [data_uri(p, "image/png") for _, _, p in refs],
                                             "aspect_ratio": "16:9", "output_format": "png", "num_images": 1}, job, span, 20)
     return download(r["images"][0]["url"], ".png")
@@ -323,13 +346,16 @@ def data_uri(path, mime):
 
 def fal_clip(job, key, prompt, seconds, engine, res):
     """MiniMax H3 on fal.ai animates the still and makes its own voices and sound, so mouths match the words."""
-    body = {"prompt": prompt[:2000], "image_url": data_uri(key, "image/png"), "duration": seconds, "resolution": res,
+    body = {"prompt": prompt[:50000], "image_url": data_uri(key, "image/png"), "duration": seconds, "resolution": res,
             "prompt_expansion_mode": "disabled"}
     return download(fal_run(FAL_MODELS[engine], body, job, (0.2, 1), 20 + 8 * seconds)["video"]["url"], ".mp4")
 
 def muse_clip(job, prompt, seconds, refs):
     """Meta's Muse Video 2 on fal.ai makes the scene straight from the pictures: no still in between."""
-    body = {"prompt": f"{guide(refs, '@Image')} {prompt}".strip()[:30000], "duration": max(4, round(seconds)), "resolution": "720p", "aspect_ratio": "16:9"}
+    prompt = f"{guide(refs, '@Image')} {prompt}".strip()
+    if len(prompt) > 32000:
+        raise ValueError(f"This scene is too long for Muse by {len(prompt) - 32000:,} characters. Shorten the shot a little.")
+    body = {"prompt": prompt, "duration": max(4, round(seconds)), "resolution": "720p", "aspect_ratio": "16:9"}
     if refs:
         body["reference_image_urls"] = [data_uri(p, "image/png") for _, _, p in refs]
     kind = "reference-to-video" if refs else "text-to-video"
@@ -351,8 +377,9 @@ def spoken(lines, cast):
 
 def make_clip(job, shot, look, seconds, cast=(), lines=(), engine="turbo", res="768P", place=None, who=()):
     people = present(shot, lines, cast, who)
+    said = re.search(r'["“][^"”]{2,}["”]', shot)  # someone writing the whole scene themselves puts the words in the shot
     talk = f" {spoken(lines, cast)} They start speaking right away; lips move in sync with the words; natural room sound." if lines \
-        else " Natural ambient sound, no speech."
+        else " The quoted words are spoken aloud, lips in sync; natural room sound." if said else " Natural ambient sound, no speech."
     prompt = f"{look}. {with_looks(shot, people)}{setting(place)}{talk}"
     if engine == "muse" and not FAKE:
         return muse_clip(job, prompt, seconds, references(people, place, 8))
@@ -489,21 +516,29 @@ def server_info(request: Request):
     user(request)
     return {"idleStopMinutes": IDLE_STOP_MIN, "fal": bool(FAL_KEY)}
 
+LONGEST = 20000  # characters someone can write in one box; Muse itself takes 32,000 with the cast and lines added
+def whole(text, what):
+    """Says so when a text is too long, instead of quietly cutting it."""
+    if len(text) > LONGEST:
+        raise HTTPException(400, f"{what} is {len(text):,} characters; the most is {LONGEST:,}.")
+    return text
+
 @app.post("/api/script")
 def script(body: dict, request: Request):
     user(request)
-    idea = str(body.get("idea", "")).strip()[:2000]
+    idea = whole(str(body.get("idea", "")).strip(), "The prompt")
     if not idea:
         raise HTTPException(400, "Describe the film first.")
     seconds = min(max(int(body.get("seconds", 30)), 10), 600)
     scene_len = min(max(int(body.get("sceneSeconds", 10)), 5), 30)
-    cast = [{"name": str(c.get("name", ""))[:60], "look": str(c.get("look", ""))[:400]} for c in body.get("cast") or [] if isinstance(c, dict)][:6]
-    return run_now("script", lambda j: write_script(idea, seconds, str(body.get("look", ""))[:100], scene_len, cast))
+    cast = [{"name": str(c.get("name", ""))[:60], "look": str(c.get("look", ""))[:1500]} for c in body.get("cast") or [] if isinstance(c, dict)][:6]
+    # A job, like the clips: a long script can take longer than the 100 seconds Runpod's link allows
+    return {"id": submit("script", lambda j: write_script(idea, seconds, str(body.get("look", ""))[:100], scene_len, cast))["id"]}
 
 def clean_place(p):
     if not isinstance(p, dict) or not str(p.get("name", "")).strip():
         return None
-    return {"name": str(p["name"])[:60], "inside": bool(p.get("inside")), "look": str(p.get("look", ""))[:400], "picture": own_file(p.get("picture"))}
+    return {"name": str(p["name"])[:60], "inside": bool(p.get("inside")), "look": str(p.get("look", ""))[:1500], "picture": own_file(p.get("picture"))}
 
 def own_file(u):
     """A picture from this studio's own files, or nothing."""
@@ -515,13 +550,13 @@ def own_file(u):
 @app.post("/api/breakdown")
 def film_breakdown(body: dict, request: Request):
     user(request)
-    scenes = [{"title": str(s.get("title", ""))[:100], "shot": str(s.get("shot", ""))[:1500],
-               "lines": [{"who": str(l.get("who", ""))[:60], "text": str(l.get("text", ""))[:300]} for l in s.get("lines", [])[:6]]}
+    scenes = [{"title": str(s.get("title", ""))[:100], "shot": str(s.get("shot", ""))[:LONGEST],
+               "lines": [{"who": str(l.get("who", ""))[:60], "text": str(l.get("text", ""))[:1000]} for l in s.get("lines", [])[:12]]}
               for s in body.get("scenes", [])[:60] if isinstance(s, dict)]
     if not scenes:
         raise HTTPException(400, "Write the script first.")
-    cast = [{"name": str(c.get("name", ""))[:60], "look": str(c.get("look", ""))[:400]} for c in body.get("cast", [])[:8]]
-    return run_now("breakdown", lambda j: breakdown(scenes, cast))
+    cast = [{"name": str(c.get("name", ""))[:60], "look": str(c.get("look", ""))[:1500]} for c in body.get("cast", [])[:8]]
+    return {"id": submit("breakdown", lambda j: breakdown(scenes, cast))["id"]}
 
 @app.post("/api/place")
 def place_picture(body: dict, request: Request):
@@ -573,14 +608,14 @@ def films_delete(fid: str, request: Request):
 @app.post("/api/clip")
 def clip(body: dict, request: Request):
     user(request)
-    shot, look = str(body.get("shot", ""))[:1500], str(body.get("look", ""))[:100]
+    shot, look = whole(str(body.get("shot", "")), "The shot"), str(body.get("look", ""))[:100]
     engine = body.get("engine") if body.get("engine") in FAL_MODELS else "turbo"
     seconds = min(max(float(body.get("seconds", 5)), 1), MAX_SECONDS[engine])
     res = body.get("resolution") if body.get("resolution") in ("480P", "768P", "1080P") else "768P"
     sound = lambda d: {k: str(d.get(k, ""))[:60] for k in ("gender", "age", "accent", "notes")} if isinstance(d, dict) else {}
-    cast = [{"name": str(c.get("name", ""))[:60], "look": str(c.get("look", ""))[:400], "sound": sound(c.get("sound")),
+    cast = [{"name": str(c.get("name", ""))[:60], "look": str(c.get("look", ""))[:1500], "sound": sound(c.get("sound")),
              "face": own_file(c.get("portrait"))} for c in body.get("cast", [])[:10]]
-    lines = [{"who": str(l.get("who", ""))[:60], "text": str(l.get("text", ""))[:300]} for l in body.get("lines", [])[:6] if isinstance(l, dict)]
+    lines = [{"who": str(l.get("who", ""))[:60], "text": str(l.get("text", ""))[:1000]} for l in body.get("lines", [])[:12] if isinstance(l, dict)]
     place, who = clean_place(body.get("place")), [str(n)[:60] for n in body.get("who") or []][:10]
     job = submit("clip", lambda j: make_clip(j, shot, look, seconds, cast, lines, engine, res, place, who))
     return {"id": job["id"]}
@@ -588,7 +623,7 @@ def clip(body: dict, request: Request):
 @app.post("/api/portrait")
 def portrait(body: dict, request: Request):
     user(request)
-    name, look = str(body.get("name", ""))[:60], str(body.get("look", "")).strip()[:400]
+    name, look = str(body.get("name", ""))[:60], str(body.get("look", "")).strip()[:1500]
     if not look:
         raise HTTPException(400, "Describe how the character looks first.")
     job = submit("portrait", lambda j: make_portrait(j, name, look, str(body.get("filmLook", ""))[:100]))
@@ -620,7 +655,8 @@ def clip_status(job_id: str, request: Request):
     j = JOBS.get(job_id)
     if not j:
         raise HTTPException(404, "That render isn't known here. The server may have restarted; make the clip again.")
-    return {"state": j["state"], "progress": j["progress"], "error": j["error"], "url": url_of(j["result"]) if j["result"] else None,
+    return {"state": j["state"], "progress": j["progress"], "error": j["error"], "url": url_of(j["result"]) if isinstance(j["result"], Path) else None,
+            "data": j["result"] if isinstance(j["result"], dict) else None,
             "keyframe": url_of(j["keyframe"]) if j.get("keyframe") else None}
 
 @app.post("/api/movie")

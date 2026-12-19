@@ -81,7 +81,7 @@
 
       <div class="side__scroll">
         <form class="pane" id="pane-script" role="tabpanel" aria-labelledby="tab-script">
-          <button class="model" type="button" id="model-open" aria-haspopup="dialog">
+          <button class="model" type="button" id="model-open" popovertarget="model-menu" aria-haspopup="dialog">
             <span class="model__pic"><img id="model-pic" src="assets/demo-scene.jpg" alt="" width="960" height="540"><span class="model__big" id="model-big"></span><span class="model__note" id="model-note"></span></span>
             <span class="model__row"><svg class="i" aria-hidden="true"><use href="#i-reel"/></svg><span><span class="model__label">Model</span><span class="model__name" id="model-name"></span></span><svg class="i model__go" aria-hidden="true"><use href="#i-next"/></svg></span>
           </button>
@@ -94,12 +94,12 @@
 
           <label class="prompt">
             <span>Prompt</span>
-            <textarea id="idea" name="idea" rows="5" required maxlength="2000" placeholder="Two old friends meet at a night ferry after twenty years. One of them never left town."></textarea>
+            <textarea id="idea" name="idea" rows="5" required placeholder="Two old friends meet at a night ferry after twenty years. One of them never left town."></textarea>
           </label>
 
           <div class="strip">
             <label><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg><span class="visually-hidden">Film length</span>
-              <select id="length"><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option><option value="300">5 min</option></select></label>
+              <select id="length"><option value="15">15 s</option><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option><option value="300">5 min</option></select></label>
             <label><svg class="i" aria-hidden="true"><use href="#i-cut"/></svg><span class="visually-hidden">Scene length</span>
               <select id="scenelen"><option value="5">5 s scenes</option><option value="10">10 s scenes</option><option value="15">15 s scenes</option><option value="30">30 s scenes</option></select></label>
             <label><svg class="i" aria-hidden="true"><use href="#i-gem"/></svg><span class="visually-hidden">Picture size</span>
@@ -201,26 +201,19 @@
     </li>
   </template>
 
-  <dialog class="sheet sheet--narrow" id="model-dialog" aria-labelledby="model-h">
-    <div class="sheet__head"><h2 id="model-h">Video model</h2><button class="btn btn--secondary" type="button" data-close>Done</button></div>
-    <div class="stack">
-      <div class="picks">
-        <label class="pick">
-          <input type="radio" name="engine" value="muse">
-          <img src="assets/demo-scene.jpg" alt="" width="1120" height="630">
-          <span class="pick__name">Muse Video 2</span><span class="pick__cost num" data-cost="muse"></span>
-          <span class="pick__note">Best quality: third in blind viewer tests, December 2026. 720p, scenes up to 30 seconds. <span id="muse-sale"></span></span>
-        </label>
-        <label class="pick">
-          <input type="radio" name="engine" value="turbo">
-          <img src="assets/demo-church.jpg" alt="" width="960" height="540">
-          <span class="pick__name">H3 Turbo</span><span class="pick__cost num" data-cost="turbo"></span>
-          <span class="pick__note">Good for drafts. Up to 1080p, scenes up to 15 seconds. Not ranked in those tests.</span>
-        </label>
-      </div>
-      <p class="hint" id="model-hint"></p>
-    </div>
-  </dialog>
+  <div class="modelmenu" id="model-menu" popover role="dialog" aria-label="Video model">
+    <label class="pick">
+      <input type="radio" name="engine" value="muse">
+      <span class="pick__name">Muse Video 2</span><span class="pick__cost num" data-cost="muse"></span>
+      <span class="pick__note">Best quality, third in blind viewer tests (December 2026). 720p, scenes up to 30 s. <span id="muse-sale"></span></span>
+    </label>
+    <label class="pick">
+      <input type="radio" name="engine" value="turbo">
+      <span class="pick__name">H3 Turbo</span><span class="pick__cost num" data-cost="turbo"></span>
+      <span class="pick__note">Good for drafts, not ranked in those tests. Up to 1080p, scenes up to 15 s.</span>
+    </label>
+    <p class="hint" id="model-hint"></p>
+  </div>
 
   <dialog class="sheet sheet--wide" id="how-dialog" aria-label="How it works">
     <div class="sheet__head"><span></span><button class="btn btn--secondary" type="button" data-close>Close</button></div>
@@ -252,7 +245,7 @@
           </label>
           <label class="field">
             <span>Face and build</span>
-            <textarea id="cast-look" rows="4" maxlength="400" placeholder="Woman in her thirties, round face, short natural hair, slim, green ankara dress"></textarea>
+            <textarea id="cast-look" rows="4" maxlength="1500" placeholder="Woman in her thirties, round face, short natural hair, slim, green ankara dress"></textarea>
           </label>
           <div class="pair">
             <label class="field">
@@ -322,7 +315,7 @@
           </fieldset>
           <label class="field">
             <span>What it looks like</span>
-            <textarea id="place-look" rows="5" maxlength="400" placeholder="Small wooden church, white walls, two rows of dark pews, tall stained glass windows, altar rail at the front"></textarea>
+            <textarea id="place-look" rows="5" maxlength="1500" placeholder="Small wooden church, white walls, two rows of dark pews, tall stained glass windows, altar rail at the front"></textarea>
           </label>
           <button class="btn btn--primary" type="submit">Save place</button>
         </div>

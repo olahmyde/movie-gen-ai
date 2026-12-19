@@ -32,7 +32,7 @@ const api = (() => {
       await wait(every);
       const j = await call(`/api/clip/${id}`);
       onProgress(j.progress, j);
-      if (j.state === "done") return j.url;
+      if (j.state === "done") return j.data || j.url;
       if (j.state === "error") throw new Error(j.error);
     }
   }
@@ -58,10 +58,10 @@ const api = (() => {
     listFilms: async () => (await call("/api/films")).films,
     saveFilm: (f) => call(`/api/films/${f.id}`, f, "PUT"),
     deleteFilm: (id) => call(`/api/films/${id}`, undefined, "DELETE"),
-    writeScript: (o) => call("/api/script", o),
+    writeScript: async (o) => poll((await call("/api/script", o)).id, undefined, 1500),
     makeVoices: (scene, cast) => call("/api/voice", { lines: scene.lines, cast }),
     // Places and who is on camera, for films written before scenes carried them
-    breakdown: (film) => call("/api/breakdown", { scenes: film.scenes, cast: film.cast }),
+    breakdown: async (film) => poll((await call("/api/breakdown", { scenes: film.scenes, cast: film.cast })).id, undefined, 1500),
     async makePlace(place, filmLook) {
       const { id } = await call("/api/place", { ...place, filmLook });
       return poll(id, undefined, 1500);
@@ -91,8 +91,8 @@ const api = (() => {
 
   let gpu = { state: "stopped", ratePerHour: 0.89, startedAt: null };
   function splitScenes(seconds, len = 10) {
-    const n = Math.max(2, Math.ceil(seconds / len));
-    return Array.from({ length: n }, () => Math.max(3, Math.min(15, Math.round(seconds / n))));
+    const n = Math.max(1, Math.ceil(seconds / len));
+    return Array.from({ length: n }, () => Math.max(3, Math.min(30, Math.round(seconds / n))));
   }
   const mock = {
     async signIn(email, password) {

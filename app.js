@@ -156,7 +156,7 @@ $("#pane-script").addEventListener("submit", async (e) => {
   // Placeholder cards in the shape of what's coming
   const list = $("#shots");
   list.setAttribute("aria-busy", "true");
-  list.innerHTML = Array.from({ length: Math.max(2, Math.ceil(length / sceneLen)) }, () => `<li class="shot shot--ghost"><span class="frame shimmer"></span><span class="ghostline shimmer"></span><span class="ghostline ghostline--short shimmer"></span></li>`).join("");
+  list.innerHTML = Array.from({ length: Math.max(1, Math.ceil(length / sceneLen)) }, () => `<li class="shot shot--ghost"><span class="frame shimmer"></span><span class="ghostline shimmer"></span><span class="ghostline ghostline--short shimmer"></span></li>`).join("");
   $("#board-meta").textContent = "Writing the scenes, shots and lines";
   renderGo();
   try {
@@ -234,7 +234,7 @@ $("#offer-use").addEventListener("click", () => setEngine("muse"));
 // What the film costs with each model: the planned runtime before a script, then the real scenes.
 function planned(f) {
   if (f.scenes.length) return f.scenes;
-  const secs = f.length || 30, n = Math.max(2, Math.ceil(secs / (f.sceneLen || 10)));
+  const secs = f.length || 30, n = Math.max(1, Math.ceil(secs / (f.sceneLen || 10)));
   return Array.from({ length: n }, () => ({ dur: secs / n }));
 }
 const MODEL = { muse: { pic: "assets/demo-scene.jpg", note: "Best quality, scenes up to 30 seconds" }, turbo: { pic: "assets/demo-church.jpg", note: "Good for drafts, scenes up to 15 seconds" } };
@@ -268,7 +268,8 @@ function setEngine(e) {
   save(); paintSettings(); renderBoard();
 }
 $$('input[name="engine"]').forEach((r) => r.addEventListener("change", () => setEngine(r.value)));
-$("#model-open").addEventListener("click", () => $("#model-dialog").showModal());
+// A click picks and closes; the arrow keys (detail 0) only move between the two
+$$('input[name="engine"]').forEach((r) => r.addEventListener("click", (e) => { if (e.detail) $("#model-menu").hidePopover(); }));
 const setting = (id, key, read = (v) => v) => $(id).addEventListener("change", (e) => { film()[key] = read(e.target.value); save(); paintSettings(); renderBoard(); });
 setting("#length", "length", Number); setting("#scenelen", "sceneLen", Number); setting("#res", "res"); setting("#look", "look");
 $$("[data-close]").forEach((b) => b.addEventListener("click", () => b.closest("dialog").close()));
@@ -665,7 +666,7 @@ function paintSheet(full = false) {
     s.lines.forEach((l, n) => {
       const li = document.createElement("li");
       li.className = "line";
-      li.innerHTML = `<label class="line__who"></label><input type="text" maxlength="300">`;
+      li.innerHTML = `<label class="line__who"></label><input type="text" maxlength="1000">`;
       const [who, input] = li.children;
       who.textContent = l.who; who.htmlFor = input.id = `sd-line-${n}`;
       input.value = l.text;
