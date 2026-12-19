@@ -183,7 +183,7 @@ select:disabled { color: var(--color-muted); cursor: not-allowed; }
 .frame--wide > video { object-fit: contain; }
 .frame--face { aspect-ratio: 1; }
 .frame > .frame__still { opacity: 0.6; }
-.frame__label { position: absolute; inset: 0; display: grid; place-items: center; padding: var(--space-md); text-align: center; font-size: var(--text-sm); }
+.frame__label { position: absolute; inset: 0; display: grid; place-items: center; padding: var(--space-md); text-align: center; font-size: var(--text-sm); pointer-events: none; } /* it lies over the video, whose play button must still get the click */
 .frame[data-state="busy"] .frame__label { color: var(--color-burn); }
 .frame[data-state="error"] .frame__label { color: var(--color-error); }
 .frame__bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; display: none; }
