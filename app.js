@@ -216,7 +216,7 @@ function nextStep(f) {
   if (building) return { label: "Joining the clips", busy: true };
   if (batchRunning) return { label: batchStop ? "Stopping after this scene" : "Stop after this scene", tone: "stop", off: batchStop, run: () => { batchStop = true; renderGo(); } };
   if (!f.scenes.length) return { label: "Write the script", cost: "under 1¢", run: () => $("#pane-script").requestSubmit() };
-  if (todo.length) return { label: todo.length === 1 ? "Make the last scene" : `Make ${todo.length} scenes`, cost: money(costOf(todo, f)), run: makeAll };
+  if (todo.length) return { label: todo.length === 1 ? (f.scenes.length === 1 ? "Make the scene" : "Make the last scene") : `Make ${todo.length} scenes`, cost: money(costOf(todo, f)), run: makeAll };
   if (f.scenes.some((s) => s.clip === "busy")) return { label: "Making the scene", busy: true };
   return f.movie ? { label: "Watch the movie", run: exportMovie } : { label: "Join into one movie", cost: "free", run: exportMovie };
 }

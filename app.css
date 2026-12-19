@@ -117,7 +117,7 @@ select:disabled { color: var(--color-muted); cursor: not-allowed; }
 .prompt { display: flex; flex-direction: column; border-radius: var(--radius-card); background: var(--color-paper-2); }
 .prompt:focus-within { outline: 2px solid var(--color-focus); }
 .prompt > span { padding: var(--space-md) var(--space-md) 0; font-weight: 500; font-size: var(--text-sm); }
-.prompt textarea { border: 0; background: none; padding: var(--space-xs) var(--space-md) var(--space-md); min-height: 8rem; max-height: 60dvh; field-sizing: content; } /* grows with a long prompt */
+.prompt textarea { border: 0; background: none; padding: var(--space-xs) var(--space-md) var(--space-md); min-height: 8rem; max-height: 34dvh; field-sizing: content; } /* grows with a long prompt */
 #sd-shot { max-height: 50dvh; field-sizing: content; min-height: 8rem; }
 .prompt textarea:focus-visible { outline: none; } /* the whole card carries the ring */
 
@@ -251,7 +251,6 @@ select:disabled { color: var(--color-muted); cursor: not-allowed; }
 
 /* ---------- Dialogs ---------- */
 .sheet { width: calc(100% - 2 * var(--space-md)); max-width: 66rem; max-height: calc(100dvh - 2 * var(--space-md)); margin: auto; padding: var(--space-lg); border: 0; border-radius: var(--radius-panel); background: var(--color-paper-2); color: var(--color-ink); box-shadow: var(--shadow-card); /* taste-skill-ignore: a dialog floats */ }
-.sheet--narrow { max-width: 34rem; }
 .sheet--wide { max-width: 76rem; background: var(--color-board); }
 .sheet::backdrop { background: var(--color-backdrop); }
 .sheet__head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-md); margin-bottom: var(--space-lg); }
