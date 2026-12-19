@@ -72,7 +72,7 @@ try:
     b = "----mgface"
     body = f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="f.png"\r\nContent-Type: image/png\r\n\r\n'.encode() + png + f"\r\n--{b}--\r\n".encode()
     s, up = req("/api/portrait/upload", body, f"multipart/form-data; boundary={b}")
-    assert s == 200 and up["url"].endswith(".png"), up
+    assert s == 200 and up["url"].endswith(".jpg"), up
     def answer(i):
         while (st := req(f"/api/clip/{i}")[1])["state"] not in ("done", "error"):
             time.sleep(0.2)
@@ -108,6 +108,18 @@ try:
     assert [r[1] for r in app.references(fc, nave, 8)] == ["Maya Thornfield", "Eli Carrington", "Nave"]
     assert "@Image3 is the place, Nave." in app.guide(app.references(fc, nave, 8), "@Image")
     assert "indoors" in app.setting(nave) and app.setting(None) == ""
+
+    # the writer's own pictures: image1 becomes the model's name for it, only used ones are sent, a face is not sent twice
+    mine = [{"n": 1, "file": "m.png"}, {"n": 2, "file": "dress.jpg"}, {"n": 3, "file": "unused.jpg"}]
+    text, refs = app.name_images("Maya from image1 wears the dress in Image 2, then image2 again; image 9 stays.", mine, app.references(fc, nave, 8), "@Image")
+    assert text == "Maya from @Image1 wears the dress in @Image4, then @Image4 again; image 9 stays.", text
+    assert [str(r[2]) for r in refs] == ["m.png", "e.png", "n.png", "dress.jpg"] and "image2" not in app.guide(refs, "@Image"), refs
+    assert req("/api/clip", {"shot": "She holds image2.", "images": [{"n": 1, "url": up["url"]}]})[0] == 400, "a missing picture is said before paying"
+    assert req("/api/clip", {"shot": "She holds image1.", "images": [{"n": 1, "url": up["url"]}]})[0] == 200
+    clear = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black@0:s=64x64,format=rgba", "-frames:v", "1", "-f", "image2", "-c:v", "png", "-"], capture_output=True, check=True).stdout
+    s, see = req("/api/portrait/upload", body.replace(png, clear), f"multipart/form-data; boundary={b}")
+    px = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(app.file_of(see["url"])), "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True).stdout
+    assert min(px) > 240, "see-through pictures sit on white"
 
     # places: drawn once, sent with every scene; older films get theirs from a breakdown
     assert film["places"][0]["name"] == film["scenes"][0]["place"] and film["scenes"][0]["who"] == ["Ada"], film

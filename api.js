@@ -66,7 +66,7 @@ const api = (() => {
       const { id } = await call("/api/place", { ...place, filmLook });
       return poll(id, undefined, 1500);
     },
-    // extra: { engine, resolution, cast, lines, place, who }
+    // extra: { engine, resolution, cast, lines, place, who, images }
     async makeClip(scene, onProgress, look, extra = {}) {
       const { id } = await call("/api/clip", { shot: scene.shot, look, seconds: scene.dur, ...extra });
       return { url: await poll(id, onProgress) };

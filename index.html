@@ -28,6 +28,9 @@
       <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
       <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 4v11M7.500 11l4.500 4.500 4.500-4.500M5 20h14"/></symbol>
       <symbol id="i-redo" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2-5M19 4v4h-4"/></symbol>
+      <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.500" cy="10" r="1.500"/><path d="m4 18 5.500-5 3.500 3 3-2.500 4.500 4"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12M10.500 11v4.500M13.500 11v4.500"/></symbol>
       <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.500v13l11-6.500z"/></symbol>
     </defs>
   </svg>
@@ -58,16 +61,39 @@
 
   <!-- Home: start a film, or open one -->
   <main class="home" id="library" hidden aria-labelledby="library-h">
-    <section class="welcome">
-      <img src="assets/demo-scene.jpg" alt="" width="1120" height="630">
-      <div class="welcome__in">
+    <section class="stage">
+      <div class="stage__pics" id="stage-pics" aria-hidden="true"></div>
+      <form class="stage__in" id="home-form">
         <h1 id="library-h">What will you film today?</h1>
-        <p>Start with one sentence. You get the script, the cast, every scene and one finished movie.</p>
-        <button class="btn btn--primary btn--big" id="film-new" type="button">New film</button>
-      </div>
+        <div class="composer">
+          <textarea id="home-idea" rows="2" required aria-labelledby="library-h" placeholder="Describe the film, or one whole scene: who is in it, what they do, what they say, the light, the camera."></textarea>
+          <div class="composer__row">
+            <div class="pics" data-pics="home-idea"></div>
+            <label><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg><span class="visually-hidden">Length</span>
+              <select id="home-length"><option value="15/15">One 15 s scene</option><option value="30/30">One 30 s scene</option><option value="30/10" selected>30 s film</option><option value="60/10">1 min film</option><option value="120/10">2 min film</option><option value="300/10">5 min film</option></select></label>
+            <label><svg class="i" aria-hidden="true"><use href="#i-reel"/></svg><span class="visually-hidden">Video model</span>
+              <select id="home-engine"><option value="muse">Muse Video 2</option><option value="turbo">H3 Turbo</option></select></label>
+            <p class="composer__cost num" id="home-cost"></p>
+            <button class="btn btn--primary btn--big" type="submit" id="home-go">Write the script</button>
+          </div>
+        </div>
+      </form>
     </section>
-    <h2 class="home__h">Your films</h2>
-    <ul class="films" id="films"></ul>
+
+    <section class="starts" aria-labelledby="starts-h">
+      <h2 class="home__h" id="starts-h">Start from a story</h2>
+      <ul class="starts__row" id="starts"></ul>
+    </section>
+
+    <section aria-labelledby="films-h" id="home-films">
+      <div class="home__head"><h2 class="home__h" id="films-h">Your films</h2><button class="btn btn--quiet" id="film-new" type="button"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>Blank film</button></div>
+      <ul class="films" id="films"></ul>
+    </section>
+
+    <section aria-labelledby="clips-h" id="home-clips">
+      <h2 class="home__h" id="clips-h">Latest clips</h2>
+      <ul class="clips" id="clips"></ul>
+    </section>
   </main>
 
   <!-- Studio: what goes in on the left, what comes out on the right -->
@@ -96,6 +122,7 @@
             <span>Prompt</span>
             <textarea id="idea" name="idea" rows="5" required placeholder="Two old friends meet at a night ferry after twenty years. One of them never left town."></textarea>
           </label>
+          <div class="pics" data-pics="idea"></div>
 
           <div class="strip">
             <label><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg><span class="visually-hidden">Film length</span>
@@ -191,7 +218,7 @@
   <template id="shot-tpl">
     <li class="shot">
       <button class="shot__open" type="button">
-        <span class="frame" data-frame><span class="frame__label"></span><span class="shot__time num"></span><span class="frame__bar"><span></span></span></span>
+        <span class="frame" data-frame><span class="frame__label"></span><span class="shot__play"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg></span><span class="shot__time num"></span><span class="frame__bar"><span></span></span></span>
       </button>
       <div class="shot__in">
         <p class="shot__title"></p>
@@ -338,10 +365,15 @@
       </div>
       <div class="sheet__side">
         <label class="field">
-          <span>Shot</span>
+          <span>Prompt</span>
           <textarea rows="5" id="sd-shot"></textarea>
         </label>
-        <ul class="lines" id="sd-lines"></ul>
+        <div class="pics" data-pics="sd-shot"></div>
+        <fieldset class="field">
+          <legend>What they say</legend>
+          <ul class="lines" id="sd-lines"></ul>
+          <button class="btn btn--text lines__add" type="button" id="sd-line-add"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>Add a line</button>
+        </fieldset>
         <label class="field" id="sd-place-field">
           <span>Place</span>
           <select id="sd-place"></select>
@@ -356,6 +388,7 @@
         <div class="task" id="sd-clip">
           <p class="task__state" role="status"></p>
           <button class="btn btn--primary" type="button" data-act="clip"></button>
+          <button class="btn btn--secondary" type="button" id="sd-prev" hidden>Go back to the last take</button>
         </div>
       </div>
     </div>

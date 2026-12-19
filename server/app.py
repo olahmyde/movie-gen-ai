@@ -214,7 +214,7 @@ def breakdown(scenes, cast):
     return {"places": [as_place(p) for p in out["places"][:12]], "people": [as_cast(c) for c in out["people"][:4]],
             "scenes": [{"place": by.get(i + 1, {}).get("place", ""), "who": by.get(i + 1, {}).get("who", [])} for i in range(len(scenes))]}
 
-def write_script(idea, seconds, look, scene_len=10, cast=()):
+def write_script(idea, seconds, look, scene_len=10, cast=(), images=()):
     n = max(1, math.ceil(seconds / scene_len))    # H3 makes clips of up to 15 s, Muse up to 30
     dur = max(4, min(30, round(seconds / n)))
     if FAKE:
@@ -237,6 +237,10 @@ def write_script(idea, seconds, look, scene_len=10, cast=()):
                   f"give a one-line look (age, build, face, hair, clothes) and repeat it word for word whenever they appear in a shot, "
                   f"and their voice: woman or man, child, young, adult or older, and an accent that suits the story. "
                   + (f"The film must use these characters, under exactly these names: {json.dumps(cast)}. Keep every look that is given. " if cast else "")
+                  + (f"The writer attached pictures, called {', '.join(f'image{n}' for n in images)}. You can't see them, so never guess what they show. "
+                     "Wherever the writer uses one of those names, keep it in the shot exactly as written, every time. When the writer says a picture is "
+                     "a character or a place, that one's look starts with the words \"exactly as in image1\" (with the right number), followed only by what "
+                     "the writer adds. " if images else "")
                   + PLACES_HOW + WHO_HOW + "Each shot happens in that one place and names its characters. Never describe the inside and the "
                   "outside of a building in the same shot. "
                   + ("A scene this long needs two or three beats in its shot, in order. " if dur > 15 else "")
@@ -306,7 +310,7 @@ def make_portrait(job, name, look, film_look):
               f"Facing the camera, mouth closed, natural expression, realistic skin, shallow depth of field, soft film lighting.")
     return zimage(job, prompt, (1024, 1024))
 
-def make_keyframe(job, shot, look, people, speaker, span, place=None):
+def make_keyframe(job, shot, look, people, speaker, span, place=None, images=()):
     """The scene as one still for H3 to animate. With pictures of the characters or the place it is drawn from them
     (Nano Banana, 4 cents), so they look the same in every scene; without any, Z-Image draws from the words (half a cent)."""
     if FAKE:
@@ -317,11 +321,11 @@ def make_keyframe(job, shot, look, people, speaker, span, place=None):
     if speaker:
         prompt += f" {speaker} is in the foreground facing the camera, face clearly visible, speaking."
     prompt += " Realistic, natural skin, film grain, no text."
-    refs = references(people, place, 3)
+    prompt, refs = name_images(prompt, images, references(people, place, 3), "reference image ")
     if not refs:
         return zimage(job, prompt, (1280, 720), span)
     r = fal_run("fal-ai/nano-banana/edit", {"prompt": (guide(refs, "Reference image ") + " " + prompt)[:50000],
-                                            "image_urls": [data_uri(p, "image/png") for _, _, p in refs],
+                                            "image_urls": [data_uri(p) for _, _, p in refs],
                                             "aspect_ratio": "16:9", "output_format": "png", "num_images": 1}, job, span, 20)
     return download(r["images"][0]["url"], ".png")
 
@@ -332,21 +336,38 @@ def references(people, place, most):
 
 def guide(refs, tag):
     """Tells the model what each picture is for. tag is how it calls them: "Reference image 1" or "@Image1"."""
-    out = [f"{tag}{i + 1} is {name}." if kind == "face" else f"{tag}{i + 1} is the place, {name}." for i, (kind, name, _) in enumerate(refs)]
+    out = [f"{tag}{i + 1} is {name}." if kind == "face" else f"{tag}{i + 1} is the place, {name}."
+           for i, (kind, name, _) in enumerate(refs) if kind != "image"]
     if any(k == "face" for k, _, _ in refs):
         out.append("Keep each person's face, skin tone, hair and build exactly as in their picture.")
     if any(k == "place" for k, _, _ in refs):
         out.append("Keep the same room or surroundings, furniture, windows, materials and colours as in the place's picture, seen from the "
                    "camera angle this scene asks for.")
+    if any(k == "image" for k, _, _ in refs):
+        out.append("Where the text names a picture, copy what it shows faithfully: the same person, object, clothes or place.")
     return " ".join(out)
 
-def data_uri(path, mime):
-    import base64
+MENTION = re.compile(r"@?\bimage ?(\d{1,2})\b", re.I)
+
+def name_images(text, images, refs, tag):
+    """The writer's own pictures: image1 in the text becomes the model's name for it, and only pictures the text uses are sent."""
+    files, refs, at = {i["n"]: i["file"] for i in images}, list(refs), {}
+    for n in dict.fromkeys(int(m) for m in MENTION.findall(text)):
+        if n in files:  # the same file may already be someone's face
+            same = next((i for i, r in enumerate(refs) if str(r[2]) == str(files[n])), None)
+            if same is None:
+                refs.append(("image", f"image{n}", files[n]))
+            at[n] = len(refs) if same is None else same + 1
+    return MENTION.sub(lambda m: f"{tag}{at[int(m[1])]}" if int(m[1]) in at else m[0], text), refs
+
+def data_uri(path):
+    import base64, mimetypes
+    mime = mimetypes.guess_type(str(path))[0] or "image/png"
     return f"data:{mime};base64," + base64.b64encode(Path(path).read_bytes()).decode()
 
 def fal_clip(job, key, prompt, seconds, engine, res):
     """MiniMax H3 on fal.ai animates the still and makes its own voices and sound, so mouths match the words."""
-    body = {"prompt": prompt[:50000], "image_url": data_uri(key, "image/png"), "duration": seconds, "resolution": res,
+    body = {"prompt": prompt[:50000], "image_url": data_uri(key), "duration": seconds, "resolution": res,
             "prompt_expansion_mode": "disabled"}
     return download(fal_run(FAL_MODELS[engine], body, job, (0.2, 1), 20 + 8 * seconds)["video"]["url"], ".mp4")
 
@@ -357,7 +378,7 @@ def muse_clip(job, prompt, seconds, refs):
         raise ValueError(f"This scene is too long for Muse by {len(prompt) - 32000:,} characters. Shorten the shot a little.")
     body = {"prompt": prompt, "duration": max(4, round(seconds)), "resolution": "720p", "aspect_ratio": "16:9"}
     if refs:
-        body["reference_image_urls"] = [data_uri(p, "image/png") for _, _, p in refs]
+        body["reference_image_urls"] = [data_uri(p) for _, _, p in refs]
     kind = "reference-to-video" if refs else "text-to-video"
     return download(fal_run(f"{FAL_MODELS['muse']}/{kind}", body, job, (0, 1), 60 + 8 * seconds)["video"]["url"], ".mp4")
 
@@ -375,21 +396,24 @@ def spoken(lines, cast):
         out.append(f'{l["who"]}{how} says: "{l["text"]}"')
     return " ".join(out)
 
-def make_clip(job, shot, look, seconds, cast=(), lines=(), engine="turbo", res="768P", place=None, who=()):
+def make_clip(job, shot, look, seconds, cast=(), lines=(), engine="turbo", res="768P", place=None, who=(), images=()):
     people = present(shot, lines, cast, who)
     said = re.search(r'["“][^"”]{2,}["”]', shot)  # someone writing the whole scene themselves puts the words in the shot
     talk = f" {spoken(lines, cast)} They start speaking right away; lips move in sync with the words; natural room sound." if lines \
         else " The quoted words are spoken aloud, lips in sync; natural room sound." if said else " Natural ambient sound, no speech."
     prompt = f"{look}. {with_looks(shot, people)}{setting(place)}{talk}"
     if engine == "muse" and not FAKE:
-        return muse_clip(job, prompt, seconds, references(people, place, 8))
-    key = make_keyframe(job, shot, look, people, lines[0]["who"] if lines else None, (0, 0.2), place)
+        prompt, refs = name_images(prompt, images, references(people, place, 8), "@Image")
+        return muse_clip(job, prompt, seconds, refs)
+    key = make_keyframe(job, shot, look, people, lines[0]["who"] if lines else None, (0, 0.2), place, images)
     job["keyframe"] = key
     if FAKE:
         out = FILES / f"{uuid.uuid4().hex}.mp4"
         subprocess.run(["ffmpeg", "-loglevel", "error", "-loop", "1", "-i", str(key), "-f", "lavfi", "-i", f"sine=duration={seconds}",
                         "-t", str(seconds), "-vf", "scale=640:360", "-pix_fmt", "yuv420p", "-shortest", str(out)], check=True)
         return out
+    have = {i["n"] for i in images}  # H3 only sees the still, where those pictures already are
+    prompt = MENTION.sub(lambda m: "the picture" if int(m[1]) in have else m[0], prompt)
     return fal_clip(job, key, prompt, seconds, engine, res)
 
 
@@ -516,6 +540,7 @@ def server_info(request: Request):
     user(request)
     return {"idleStopMinutes": IDLE_STOP_MIN, "fal": bool(FAL_KEY)}
 
+IMAGES = 8  # pictures someone can attach to a film; with 10 faces and a place that stays under Muse's 20
 LONGEST = 20000  # characters someone can write in one box; Muse itself takes 32,000 with the cast and lines added
 def whole(text, what):
     """Says so when a text is too long, instead of quietly cutting it."""
@@ -532,8 +557,9 @@ def script(body: dict, request: Request):
     seconds = min(max(int(body.get("seconds", 30)), 10), 600)
     scene_len = min(max(int(body.get("sceneSeconds", 10)), 5), 30)
     cast = [{"name": str(c.get("name", ""))[:60], "look": str(c.get("look", ""))[:1500]} for c in body.get("cast") or [] if isinstance(c, dict)][:6]
+    images = [int(n) for n in body.get("images") or [] if str(n).isdigit()][:IMAGES]
     # A job, like the clips: a long script can take longer than the 100 seconds Runpod's link allows
-    return {"id": submit("script", lambda j: write_script(idea, seconds, str(body.get("look", ""))[:100], scene_len, cast))["id"]}
+    return {"id": submit("script", lambda j: write_script(idea, seconds, str(body.get("look", ""))[:100], scene_len, cast, images))["id"]}
 
 def clean_place(p):
     if not isinstance(p, dict) or not str(p.get("name", "")).strip():
@@ -617,7 +643,12 @@ def clip(body: dict, request: Request):
              "face": own_file(c.get("portrait"))} for c in body.get("cast", [])[:10]]
     lines = [{"who": str(l.get("who", ""))[:60], "text": str(l.get("text", ""))[:1000]} for l in body.get("lines", [])[:12] if isinstance(l, dict)]
     place, who = clean_place(body.get("place")), [str(n)[:60] for n in body.get("who") or []][:10]
-    job = submit("clip", lambda j: make_clip(j, shot, look, seconds, cast, lines, engine, res, place, who))
+    images = [{"n": int(i["n"]), "file": own_file(i.get("url"))} for i in body.get("images") or []
+              if isinstance(i, dict) and str(i.get("n", "")).isdigit() and own_file(i.get("url"))][:IMAGES]
+    lost = {int(n) for n in re.findall(r"\bimage(\d{1,2})\b", shot, re.I)} - {i["n"] for i in images}
+    if lost:  # say it before anyone pays for a clip without its picture
+        raise HTTPException(400, f"The shot mentions image{min(lost)}, but there is no picture with that name. Add it, or take the name out.")
+    job = submit("clip", lambda j: make_clip(j, shot, look, seconds, cast, lines, engine, res, place, who, images))
     return {"id": job["id"]}
 
 @app.post("/api/portrait")
@@ -638,11 +669,12 @@ async def portrait_upload(request: Request):
     data = await f.read()
     if len(data) > 15 * 1024 * 1024:
         raise HTTPException(413, "Keep the photo under 15 MB.")
-    raw, out = FILES / f"{uuid.uuid4().hex}.upload", FILES / f"{uuid.uuid4().hex}.png"
+    raw, out = FILES / f"{uuid.uuid4().hex}.upload", FILES / f"{uuid.uuid4().hex}.jpg"
     raw.write_bytes(data)
-    try:  # one frame, at most 1024 px on the long side
-        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(raw), "-frames:v", "1",
-                        "-vf", "scale='min(1024,iw)':'min(1024,ih)':force_original_aspect_ratio=decrease", str(out)], check=True)
+    try:  # one frame, at most 1024 px on the long side, on white where it is see-through
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(raw), "-frames:v", "1", "-q:v", "2",
+                        "-filter_complex", "scale='min(1024,iw)':'min(1024,ih)':force_original_aspect_ratio=decrease,format=rgba,split[a][b];"
+                        "[b]drawbox=c=white:t=fill:replace=1[w];[w][a]overlay=format=auto,format=yuvj420p", str(out)], check=True)
     except subprocess.CalledProcessError:
         raise HTTPException(400, "That file isn't a photo we can read. Try a JPG or PNG.")
     finally:
