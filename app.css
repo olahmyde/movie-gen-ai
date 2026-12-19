@@ -325,6 +325,7 @@ select:disabled { color: var(--color-muted); cursor: not-allowed; }
 .sheet__body { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--space-lg); }
 .sheet__body--face { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
 .sheet__media { display: flex; flex-direction: column; gap: var(--space-sm); align-items: flex-start; }
+#shot-dialog .sheet__media { position: sticky; top: var(--space-md); align-self: start; align-items: stretch; } /* the clip and Remake stay put beside a long prompt */
 .sheet__side { display: flex; flex-direction: column; gap: var(--space-md); min-width: 0; }
 .acts { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
 .upload { position: relative; }
@@ -380,6 +381,10 @@ select:disabled { color: var(--color-muted); cursor: not-allowed; }
   .modelmenu { inset: auto auto var(--space-md) var(--space-md); max-width: calc(100% - 2 * var(--space-md)); }
   .reel { position: static; border-radius: 0 0 var(--radius-panel) var(--radius-panel); }
   .sheet__body, .sheet__body--face { grid-template-columns: minmax(0, 1fr); }
+  #shot-dialog .sheet__media, #shot-dialog .sheet__side { display: contents; }
+  #shot-dialog .sheet__body { gap: var(--space-md); }
+  #sd-engine-field { order: 1; }
+  #sd-clip { order: 2; position: sticky; bottom: calc(-1 * var(--space-md)); padding-block: var(--space-sm); background: var(--color-paper-2); }
 }
 @media (max-width: 40rem) {
   .starts__row { grid-template-columns: repeat(2, minmax(0, 1fr)); }

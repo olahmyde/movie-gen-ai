@@ -362,6 +362,18 @@
       <div class="sheet__media">
         <div class="frame" id="sd-frame"><span class="frame__label"></span><span class="frame__bar"><span></span></span></div>
         <button class="btn btn--secondary" type="button" id="sd-play">Play scene</button>
+        <fieldset class="field" id="sd-engine-field">
+          <legend>Make it with</legend>
+          <div class="seg seg--2">
+            <label><input type="radio" name="sd-engine" value="muse"><span></span></label>
+            <label><input type="radio" name="sd-engine" value="turbo"><span></span></label>
+          </div>
+        </fieldset>
+        <div class="task" id="sd-clip">
+          <p class="task__state" role="status"></p>
+          <button class="btn btn--primary" type="button" data-act="clip"></button>
+          <button class="btn btn--secondary" type="button" id="sd-prev" hidden>Go back to the last take</button>
+        </div>
       </div>
       <div class="sheet__side">
         <label class="field">
@@ -379,18 +391,6 @@
           <span>Place</span>
           <select id="sd-place"></select>
         </label>
-        <fieldset class="field">
-          <legend>Make it with</legend>
-          <div class="seg seg--2">
-            <label><input type="radio" name="sd-engine" value="muse"><span></span></label>
-            <label><input type="radio" name="sd-engine" value="turbo"><span></span></label>
-          </div>
-        </fieldset>
-        <div class="task" id="sd-clip">
-          <p class="task__state" role="status"></p>
-          <button class="btn btn--primary" type="button" data-act="clip"></button>
-          <button class="btn btn--secondary" type="button" id="sd-prev" hidden>Go back to the last take</button>
-        </div>
       </div>
     </div>
   </dialog>
