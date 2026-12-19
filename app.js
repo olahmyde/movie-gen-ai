@@ -453,7 +453,7 @@ function renderCast() {
     if (!c.sound) { const v = voiceById(c.voice); c.sound = { accent: v?.accent || "", gender: v?.gender || "", age: v?.age || "", notes: "" }; }
   });
   const missing = f.cast.filter((c) => !c.portrait).length;
-  $("#tab-cast").textContent = f.cast.length ? `Cast (${f.cast.length})` : "Cast";
+  $("#tab-cast").textContent = f.cast.length ? `Characters (${f.cast.length})` : "Characters";
   renderRefs();
   $("#cast-hint").textContent = !f.cast.length ? "The script brings its own characters. To use someone in particular, add them here first, with a photo if you have one." : missing ? "Anyone without a face gets one the first time they appear. Open a character to choose it yourself." : "Every character has a face, used in every scene.";
   const ul = $("#cast-list");
@@ -575,12 +575,12 @@ $("#cast-form").addEventListener("submit", (e) => {
 let placeOpen = null; // the place in the sheet
 function renderPlaces() {
   const f = film(), places = f.places || [];
-  $("#tab-places").textContent = places.length ? `Places (${places.length})` : "Places";
+  $("#tab-places").textContent = places.length ? `Locations (${places.length})` : "Locations";
   renderRefs();
   $("#places-setup").hidden = !!places.length || !f.scenes.length;
   $("#place-add").hidden = !places.length;
-  $("#places-hint").textContent = !f.scenes.length ? "Write the script first. Every place it uses appears here, with one picture that all its scenes share." : places.length ? "Scenes in the same place share one picture, so it looks the same each time."
-    : "This film's scenes don't have set places yet, so each one can look different. We can read the script and set them up for under 1¢.";
+  $("#places-hint").textContent = !f.scenes.length ? "Write the script first. Every location it uses appears here, with one picture that all its scenes share." : places.length ? "Scenes in the same location share one picture, so it looks the same each time."
+    : "This film's scenes don't have set locations yet, so each one can look different. We can read the script and set them up for under 1¢.";
   const ul = $("#place-list");
   ul.innerHTML = "";
   places.forEach((p) => {
@@ -606,7 +606,7 @@ async function setupPlaces(f) {
 }
 $("#places-setup").addEventListener("click", async (e) => {
   const done = busy(e.currentTarget, "Reading the script");
-  try { await once(`places:${film().id}`, () => setupPlaces(film())); } catch (err) { toast(`The places didn't come back: ${err.message}`); }
+  try { await once(`places:${film().id}`, () => setupPlaces(film())); } catch (err) { toast(`The locations didn't come back: ${err.message}`); }
   done();
 });
 // Two scenes made at once must share one new picture, not draw one each.
@@ -630,8 +630,8 @@ async function ensurePictures(f, s) {
 }
 $("#place-add").addEventListener("click", () => {
   const f = film();
-  let n = 1, name = "New place";
-  while (f.places.some((p) => p.name === name)) name = `New place ${++n}`;
+  let n = 1, name = "New location";
+  while (f.places.some((p) => p.name === name)) name = `New location ${++n}`;
   f.places.push({ name, inside: true, look: "" });
   save(); renderPlaces(); openPlace(f.places.at(-1));
   $("#place-name").select();
@@ -666,7 +666,7 @@ async function setPlacePicture(p, get, failed) {
 $("#place-make").addEventListener("click", async (e) => {
   const p = placeOpen;
   readPlace(p);
-  if (!p.look) { $("#place-look").focus(); return toast("Describe what the place looks like first."); }
+  if (!p.look) { $("#place-look").focus(); return toast("Describe what the location looks like first."); }
   const done = busy(e.currentTarget, "Generating the picture");
   await setPlacePicture(p, () => api.makePlace(p, film().look), "The picture didn't come out");
   done(); paintPlace(p);
@@ -679,8 +679,8 @@ $("#place-upload").addEventListener("change", (e) => {
 $("#place-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const f = film(), p = placeOpen, name = $("#place-name").value.trim().replace(/\s+/g, " ");
-  if (!name) { $("#place-name").focus(); return toast("Give the place a name."); }
-  if (f.places.some((x) => x !== p && x.name.toLowerCase() === name.toLowerCase())) return toast(`There's already a place called ${name}.`);
+  if (!name) { $("#place-name").focus(); return toast("Give the location a name."); }
+  if (f.places.some((x) => x !== p && x.name.toLowerCase() === name.toLowerCase())) return toast(`There's already a location called ${name}.`);
   f.scenes.forEach((s) => { if (s.place === p.name) s.place = name; });
   p.name = name; readPlace(p);
   save(); renderPlaces();

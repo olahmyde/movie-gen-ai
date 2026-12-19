@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0a0a0a">
   <title>MovieGenAI Studio</title>
+  <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
   <meta name="description" content="Private studio: idea to script, voices, clips and a finished movie.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -36,7 +37,7 @@
   </svg>
 
   <header class="bar">
-    <a class="mark" href="./" aria-label="MovieGenAI, home"><svg class="i" aria-hidden="true"><use href="#i-reel"/></svg></a>
+    <a class="mark" href="./" aria-label="MovieGenAI, home"><svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2.6v18.8l4.6-2.6V5.2z"/><path d="M11.2 6.7v10.6l3.8-2.15V8.85z"/><path d="M17.6 10.3v3.4l3-1.7z"/></svg></a>
     <nav class="nav" aria-label="Main">
       <button type="button" id="nav-home">Home</button>
       <button type="button" id="nav-studio">Studio</button>
@@ -101,8 +102,8 @@
     <aside class="side" aria-label="Film controls">
       <div class="tabs" role="tablist" aria-label="Film controls">
         <button type="button" role="tab" id="tab-script" aria-controls="pane-script" aria-selected="true">Script</button>
-        <button type="button" role="tab" id="tab-cast" aria-controls="pane-cast" aria-selected="false" tabindex="-1">Cast</button>
-        <button type="button" role="tab" id="tab-places" aria-controls="pane-places" aria-selected="false" tabindex="-1">Places</button>
+        <button type="button" role="tab" id="tab-cast" aria-controls="pane-cast" aria-selected="false" tabindex="-1">Characters</button>
+        <button type="button" role="tab" id="tab-places" aria-controls="pane-places" aria-selected="false" tabindex="-1">Locations</button>
       </div>
 
       <div class="side__scroll">
@@ -114,7 +115,7 @@
 
           <button class="refs" type="button" id="refs-open">
             <span class="refs__pics" id="refs-pics"></span>
-            <span class="refs__title">Faces and places</span>
+            <span class="refs__title">Characters and locations</span>
             <span class="refs__note" id="refs-note"></span>
           </button>
 
@@ -147,8 +148,8 @@
         <section class="pane" id="pane-places" role="tabpanel" aria-labelledby="tab-places" hidden>
           <p class="hint" id="places-hint"></p>
           <ul class="castlist" id="place-list"></ul>
-          <button class="btn btn--secondary" type="button" id="places-setup" hidden>Set up places</button>
-          <button class="btn btn--secondary" type="button" id="place-add" hidden><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>Add a place</button>
+          <button class="btn btn--secondary" type="button" id="places-setup" hidden>Set up locations</button>
+          <button class="btn btn--secondary" type="button" id="place-add" hidden><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>Add a location</button>
         </section>
       </div>
 
@@ -172,7 +173,7 @@
           <ol class="how__cards">
             <li>
               <div class="how__art how__art--refs"><img src="assets/demo-maya.jpg" alt="A character’s face picture" width="420" height="420"><img src="assets/demo-eli.jpg" alt="Another character’s face picture" width="420" height="420"></div>
-              <span class="how__n">1</span><h3>Write it and cast it</h3><p>Describe the film. Add faces you want kept in every scene.</p>
+              <span class="how__n">1</span><h3>Write it and add characters</h3><p>Describe the film. Add faces you want kept in every scene.</p>
             </li>
             <li>
               <div class="how__art how__art--prompt"><p>Maya stands in the middle pew holding a hymnal open to the wrong page. <b>Eli</b> leans across the aisle, offering his own.</p>
@@ -344,7 +345,7 @@
             <span>What it looks like</span>
             <textarea id="place-look" rows="5" maxlength="1500" placeholder="Small wooden church, white walls, two rows of dark pews, tall stained glass windows, altar rail at the front"></textarea>
           </label>
-          <button class="btn btn--primary" type="submit">Save place</button>
+          <button class="btn btn--primary" type="submit">Save location</button>
         </div>
       </div>
     </form>
@@ -388,7 +389,7 @@
           <button class="btn btn--text lines__add" type="button" id="sd-line-add"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>Add a line</button>
         </fieldset>
         <label class="field" id="sd-place-field">
-          <span>Place</span>
+          <span>Location</span>
           <select id="sd-place"></select>
         </label>
       </div>

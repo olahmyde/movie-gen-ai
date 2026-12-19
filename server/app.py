@@ -647,7 +647,7 @@ def place_picture(body: dict, request: Request):
     user(request)
     p = clean_place(body)
     if not p or not p["look"].strip():
-        raise HTTPException(400, "Describe the place first.")
+        raise HTTPException(400, "Describe the location first.")
     return {"id": submit("place", lambda j: make_place(j, p, str(body.get("filmLook", ""))[:100]))["id"]}
 
 @app.get("/api/voices")
