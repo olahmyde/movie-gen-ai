@@ -115,10 +115,18 @@ try:
 
     s, m = req("/api/movie", {"scenes": [{"clipUrl": x["clipUrl"]} for x in film["scenes"]]})
     assert s == 200, m
+    def joined(i):
+        while (st := req(f"/api/clip/{i}")[1])["state"] not in ("done", "error"):
+            time.sleep(0.2)
+        return st
+    m = joined(m["id"])
     s, mp4 = req(m["url"])
+    made = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(app.file_of(m["url"]))], capture_output=True, text=True).stdout)
+    parts = sum(float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(app.file_of(x["clipUrl"]))], capture_output=True, text=True).stdout) for x in film["scenes"])
+    assert len(film["scenes"]) > 1 and abs(made - parts) < 0.5 * len(film["scenes"]), ("every clip is in the one movie", made, parts)
     assert s == 200 and mp4[4:8] == b"ftyp", "movie is an mp4"
     assert req("/files/..%2Fusers.json")[0] == 404, "no path traversal"
-    assert req("/api/movie", {"scenes": [{"clipUrl": "/files/../users.json"}]})[0] == 500
+    assert joined(req("/api/movie", {"scenes": [{"clipUrl": "/files/../users.json"}]})[1]["id"])["state"] == "error"
     assert req(m["url"], opener=urllib.request.build_opener())[0] == 401, "files need a session"
 
     req("/api/logout", {})

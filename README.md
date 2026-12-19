@@ -9,8 +9,10 @@ There's no GPU to rent and no subscription: every model runs on [fal.ai](https:/
 | Step | Model | Cost (fal.ai, Dec 2026) |
 | --- | --- | --- |
 | Script and dialogue | A language model through fal's `any-llm` (Claude Haiku 5.5 by default) | $0.001 a script |
-| A still of each scene, and character faces | Z-Image Turbo | $0.005 a megapixel |
-| Each scene's clip, with its voices and sound | MiniMax H3 Max Turbo or H3 Max, 5 to 15 s a clip | Turbo $0.025 / $0.04 / $0.08 a second at 480p / 768p / 1080p; Max costs double |
+| Character faces and places, one picture each | Z-Image Turbo | $0.005 a megapixel |
+| A still of each scene, for H3 only, drawn from those pictures | Nano Banana | $0.04 |
+| Each scene's clip, with its voices and sound | MiniMax H3 Max Turbo, 5 to 15 s | $0.025 / $0.04 / $0.08 a second at 480p / 768p / 1080p |
+| The same, at the best quality | Meta Muse Video 2, 5 to 30 s at 720p, straight from the pictures | $0.04 a second until 1 January 2027, then $0.08 |
 | The movie | ffmpeg, on the server | free |
 
 The server (`server/app.py`) runs on a small Runpod CPU pod with the films on a network volume. The fal key is a Runpod secret named `fal_key`, passed to the pod as `FAL_KEY`. The pod stops itself after 30 idle minutes (`MOVIEGEN_IDLE_STOP_MIN`, 0 keeps it on); start it again from runpod.io.

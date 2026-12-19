@@ -3,192 +3,240 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a0a0a">
   <title>MovieGenAI Studio</title>
   <meta name="description" content="Private studio: idea to script, voices, clips and a finished movie.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100,400;100,500;125,300&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@75..125,400..800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
+  <svg width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute">
+    <defs>
+      <symbol id="i-reel" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18M3 15h18M8 5v4M13 5v4M18 5v4M6 15v4M11 15v4M16 15v4"/></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+      <symbol id="i-cut" viewBox="0 0 24 24"><rect x="3" y="6" width="7" height="12" rx="1.5"/><rect x="14" y="6" width="7" height="12" rx="1.5"/></symbol>
+      <symbol id="i-gem" viewBox="0 0 24 24"><path d="M7 5h10l4 5-9 9-9-9z"/></symbol>
+      <symbol id="i-look" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17M12 7h7M12 12h8.5M12 17h7"/></symbol>
+      <symbol id="i-face" viewBox="0 0 24 24"><circle cx="12" cy="9" r="4"/><path d="M4.5 20c1-4 4-5.5 7.5-5.5s6.500 1.500 7.500 5.500"/></symbol>
+      <symbol id="i-place" viewBox="0 0 24 24"><path d="M12 21s-7-6.200-7-11.500a7 7 0 0 1 14 0C19 14.800 12 21 12 21z"/><circle cx="12" cy="9.500" r="2.500"/></symbol>
+      <symbol id="i-voice" viewBox="0 0 24 24"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.500h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+      <symbol id="i-next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+      <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path d="M9.700 9.500a2.400 2.400 0 1 1 3.500 2.200c-.8.4-1.200.9-1.200 1.800M12 16.500v.1"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 4v11M7.500 11l4.500 4.500 4.500-4.500M5 20h14"/></symbol>
+      <symbol id="i-redo" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2-5M19 4v4h-4"/></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.500v13l11-6.500z"/></symbol>
+    </defs>
+  </svg>
+
   <header class="bar">
-    <a class="mark" href="./" aria-label="MovieGenAI, all films">
-      <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><rect x="1" y="4" width="20" height="14" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M1 8h20M1 14h20M6 4v4M11 4v4M16 4v4M6 14v4M11 14v4M16 14v4" stroke="currentColor" stroke-width="1.5"/></svg>
-    </a>
-    <button class="btn btn--secondary bar__films" id="films-btn" type="button" popovertarget="film-menu" aria-haspopup="true">Films</button>
-    <div class="menu" id="film-menu" popover>
-      <button class="btn btn--primary menu__new" id="menu-new" type="button">New film</button>
-      <ul class="menu__list" id="menu-films" aria-label="Your films"></ul>
-      <button class="btn btn--text menu__all" id="menu-all" type="button">See all films</button>
-    </div>
+    <a class="mark" href="./" aria-label="MovieGenAI, home"><svg class="i" aria-hidden="true"><use href="#i-reel"/></svg></a>
+    <nav class="nav" aria-label="Main">
+      <button type="button" id="nav-home">Home</button>
+      <button type="button" id="nav-studio">Studio</button>
+    </nav>
     <div class="bar__title" id="bar-title">
       <label class="visually-hidden" for="title-input">Film name</label>
       <input class="title-input" id="title-input" type="text" maxlength="80" autocomplete="off" spellcheck="false">
       <span class="save" id="save-state" role="status"></span>
     </div>
-    <button class="btn btn--text" id="sign-out" type="button">Sign out</button>
+    <div class="bar__end">
+      <button class="btn btn--quiet" id="films-btn" type="button" popovertarget="film-menu" aria-haspopup="true"><svg class="i" aria-hidden="true"><use href="#i-folder"/></svg><span>Films</span></button>
+      <button class="btn btn--quiet" id="sign-out" type="button">Sign out</button>
+    </div>
+    <div class="menu" id="film-menu" popover>
+      <button class="btn btn--primary" id="menu-new" type="button">New film</button>
+      <ul class="menu__list" id="menu-films" aria-label="Your films"></ul>
+      <button class="btn btn--text menu__all" id="menu-all" type="button">See all films</button>
+    </div>
   </header>
 
   <p class="demo" id="demo-note" hidden>Demo mode. Scripts, voices and clips are placeholders until the studio server is connected.</p>
 
-  <!-- The library: every film as a picture -->
-  <main class="library" id="library" hidden aria-labelledby="library-h">
-    <div class="library__head">
-      <h1 id="library-h">Your films</h1>
-      <button class="btn btn--primary" id="film-new" type="button">New film</button>
-    </div>
+  <!-- Home: start a film, or open one -->
+  <main class="home" id="library" hidden aria-labelledby="library-h">
+    <section class="welcome">
+      <img src="assets/demo-scene.jpg" alt="" width="1120" height="630">
+      <div class="welcome__in">
+        <h1 id="library-h">What will you film today?</h1>
+        <p>Start with one sentence. You get the script, the cast, every scene and one finished movie.</p>
+        <button class="btn btn--primary btn--big" id="film-new" type="button">New film</button>
+      </div>
+    </section>
+    <h2 class="home__h">Your films</h2>
     <ul class="films" id="films"></ul>
   </main>
 
-  <!-- The studio: story and cast on the left, the storyboard in the middle -->
+  <!-- Studio: what goes in on the left, what comes out on the right -->
   <main class="studio" id="studio">
-    <aside class="side">
-      <section class="panel" aria-labelledby="story-h">
-        <h2 id="story-h">Story</h2>
-        <form id="idea-form" class="stack">
-          <label class="field">
-            <span>What happens in it?</span>
-            <textarea id="idea" name="idea" rows="5" required placeholder="Two old friends meet at a night ferry after twenty years. One of them never left town."></textarea>
+    <aside class="side" aria-label="Film controls">
+      <div class="tabs" role="tablist" aria-label="Film controls">
+        <button type="button" role="tab" id="tab-script" aria-controls="pane-script" aria-selected="true">Script</button>
+        <button type="button" role="tab" id="tab-cast" aria-controls="pane-cast" aria-selected="false" tabindex="-1">Cast</button>
+        <button type="button" role="tab" id="tab-places" aria-controls="pane-places" aria-selected="false" tabindex="-1">Places</button>
+      </div>
+
+      <div class="side__scroll">
+        <form class="pane" id="pane-script" role="tabpanel" aria-labelledby="tab-script">
+          <button class="model" type="button" id="model-open" aria-haspopup="dialog">
+            <span class="model__pic"><img id="model-pic" src="assets/demo-scene.jpg" alt="" width="960" height="540"><span class="model__big" id="model-big"></span><span class="model__note" id="model-note"></span></span>
+            <span class="model__row"><svg class="i" aria-hidden="true"><use href="#i-reel"/></svg><span><span class="model__label">Model</span><span class="model__name" id="model-name"></span></span><svg class="i model__go" aria-hidden="true"><use href="#i-next"/></svg></span>
+          </button>
+
+          <button class="refs" type="button" id="refs-open">
+            <span class="refs__pics" id="refs-pics"></span>
+            <span class="refs__title">Faces and places</span>
+            <span class="refs__note" id="refs-note"></span>
+          </button>
+
+          <label class="prompt">
+            <span>Prompt</span>
+            <textarea id="idea" name="idea" rows="5" required maxlength="2000" placeholder="Two old friends meet at a night ferry after twenty years. One of them never left town."></textarea>
           </label>
-          <fieldset class="field">
-            <legend>Length</legend>
-            <div class="seg seg--4">
-              <label><input type="radio" name="length" value="30" checked><span>30 s</span></label>
-              <label><input type="radio" name="length" value="60"><span>1 min</span></label>
-              <label><input type="radio" name="length" value="120"><span>2 min</span></label>
-              <label><input type="radio" name="length" value="300"><span>5 min</span></label>
-            </div>
-          </fieldset>
-          <div class="summary">
-            <p id="settings-sum"></p>
-            <button class="btn btn--text" type="button" id="settings-open">Change</button>
+
+          <div class="strip">
+            <label><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg><span class="visually-hidden">Film length</span>
+              <select id="length"><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option><option value="300">5 min</option></select></label>
+            <label><svg class="i" aria-hidden="true"><use href="#i-cut"/></svg><span class="visually-hidden">Scene length</span>
+              <select id="scenelen"><option value="5">5 s scenes</option><option value="10">10 s scenes</option><option value="15">15 s scenes</option><option value="30">30 s scenes</option></select></label>
+            <label><svg class="i" aria-hidden="true"><use href="#i-gem"/></svg><span class="visually-hidden">Picture size</span>
+              <select id="res"><option value="480P">480p</option><option value="768P">768p</option><option value="1080P">1080p</option></select></label>
+            <label class="strip__wide"><svg class="i" aria-hidden="true"><use href="#i-look"/></svg><span class="visually-hidden">Look</span>
+              <select id="look"><option>Cinematic, natural light</option><option>Night, neon city</option><option>Documentary, handheld</option><option>Animated, soft 3D</option></select></label>
           </div>
-          <p class="hint" id="cost-hint" aria-live="polite"></p>
-          <button class="btn btn--primary" type="submit" id="write-btn">Write the script</button>
-          <p class="hint" id="write-hint" hidden></p>
-
-          <dialog class="sheet sheet--narrow" id="settings-dialog" aria-labelledby="settings-h">
-            <div class="sheet__head">
-              <h2 id="settings-h">Film settings</h2>
-              <button class="btn btn--secondary" type="button" id="settings-close">Done</button>
-            </div>
-            <div class="stack">
-              <fieldset class="field">
-                <legend>Video engine</legend>
-                <div class="seg seg--2">
-                  <label><input type="radio" name="engine" value="turbo" checked><span>H3 Turbo</span></label>
-                  <label><input type="radio" name="engine" value="max"><span>H3 Max</span></label>
-                </div>
-              </fieldset>
-              <fieldset class="field">
-                <legend>Resolution</legend>
-                <div class="seg seg--3">
-                  <label><input type="radio" name="res" value="480P"><span>480p</span></label>
-                  <label><input type="radio" name="res" value="768P" checked><span>768p</span></label>
-                  <label><input type="radio" name="res" value="1080P"><span>1080p</span></label>
-                </div>
-              </fieldset>
-              <fieldset class="field">
-                <legend>Scene length</legend>
-                <div class="seg seg--3">
-                  <label><input type="radio" name="scenelen" value="5"><span>5 s</span></label>
-                  <label><input type="radio" name="scenelen" value="10" checked><span>10 s</span></label>
-                  <label><input type="radio" name="scenelen" value="15"><span>15 s</span></label>
-                </div>
-              </fieldset>
-              <label class="field">
-                <span>Look</span>
-                <select name="look" id="look">
-                  <option>Cinematic, natural light</option>
-                  <option>Night, neon city</option>
-                  <option>Documentary, handheld</option>
-                  <option>Animated, soft 3D</option>
-                </select>
-              </label>
-              <p class="hint" id="settings-cost"></p>
-            </div>
-          </dialog>
+          <p class="hint" id="write-hint" role="alert" hidden></p>
+          <button class="btn btn--text" type="submit" id="rewrite-btn" hidden>Rewrite the script</button>
         </form>
-      </section>
 
-      <section class="panel" id="cast" aria-labelledby="cast-h" hidden>
-        <h2 id="cast-h">Cast</h2>
-        <p class="hint" id="cast-hint"></p>
-        <ul class="castlist" id="cast-list"></ul>
-      </section>
+        <section class="pane" id="pane-cast" role="tabpanel" aria-labelledby="tab-cast" hidden>
+          <p class="hint" id="cast-hint"></p>
+          <ul class="castlist" id="cast-list"></ul>
+          <button class="btn btn--secondary" type="button" id="cast-add"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>Add a character</button>
+        </section>
+
+        <section class="pane" id="pane-places" role="tabpanel" aria-labelledby="tab-places" hidden>
+          <p class="hint" id="places-hint"></p>
+          <ul class="castlist" id="place-list"></ul>
+          <button class="btn btn--secondary" type="button" id="places-setup" hidden>Set up places</button>
+          <button class="btn btn--secondary" type="button" id="place-add" hidden><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>Add a place</button>
+        </section>
+      </div>
+
+      <div class="go">
+        <p class="go__offer" id="offer" hidden><span>Muse is half price until 1 January</span><button class="btn btn--light" type="button" id="offer-use">Use Muse</button></p>
+        <button class="go__btn" type="button" id="go"><span id="go-label"></span><span class="num" id="go-cost"></span></button>
+      </div>
     </aside>
 
     <section class="board" aria-labelledby="board-h">
       <div class="board__head">
-        <div>
-          <h1 id="board-h">Storyboard</h1>
-          <p class="board__meta num" id="board-meta"></p>
-        </div>
-        <button class="btn btn--secondary" id="make-all" type="button" hidden>Make every scene</button>
+        <button class="btn btn--quiet" type="button" id="how-open"><svg class="i" aria-hidden="true"><use href="#i-help"/></svg>How it works</button>
+        <h1 class="visually-hidden" id="board-h">Storyboard</h1>
+        <p class="board__meta num" id="board-meta" role="status"></p>
       </div>
 
       <div class="empty" id="empty">
-        <p class="empty__lead">Three steps from an idea to a film you can download.</p>
-        <ol class="steps" id="steps">
-          <li data-step="script"><h2>Describe the film</h2><p>Write the idea on the left. The script comes back as scenes, with lines for each character.</p></li>
-          <li data-step="clips"><h2>Cast and make scenes</h2><p>Give each character a face and a voice, then make every scene. H3 speaks the lines with the picture.</p></li>
-          <li data-step="movie"><h2>Build the movie</h2><p>The clips are stitched into one MP4 you can watch here and download.</p></li>
-        </ol>
+        <div class="how">
+          <h2 class="how__h">Make your film in three steps</h2>
+          <p class="how__sub">From one sentence to a finished movie</p>
+          <ol class="how__cards">
+            <li>
+              <div class="how__art how__art--refs"><img src="assets/demo-maya.jpg" alt="A character’s face picture" width="420" height="420"><img src="assets/demo-eli.jpg" alt="Another character’s face picture" width="420" height="420"></div>
+              <span class="how__n">1</span><h3>Write it and cast it</h3><p>Describe the film. Add faces you want kept in every scene.</p>
+            </li>
+            <li>
+              <div class="how__art how__art--prompt"><p>Maya stands in the middle pew holding a hymnal open to the wrong page. <b>Eli</b> leans across the aisle, offering his own.</p>
+                <div class="how__strip"><span><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg>10 s</span><span data-on><svg class="i" aria-hidden="true"><use href="#i-reel"/></svg>Muse</span><span><svg class="i" aria-hidden="true"><use href="#i-place"/></svg>Church</span><span><svg class="i" aria-hidden="true"><use href="#i-voice"/></svg>Voices</span></div></div>
+              <span class="how__n">2</span><h3>Make the scenes</h3><p>Change any shot or line, pick a model and see the price first.</p>
+            </li>
+            <li>
+              <div class="how__art how__art--done"><img src="assets/demo-scene.jpg" alt="A finished scene: two friends laughing in a church" width="1120" height="630"><span class="how__tools"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg><svg class="i" aria-hidden="true"><use href="#i-redo"/></svg><svg class="i" aria-hidden="true"><use href="#i-save"/></svg></span></div>
+              <span class="how__n">3</span><h3>Join them into one movie</h3><p>Every clip becomes a single video you can watch and download.</p>
+            </li>
+          </ol>
+        </div>
+        <div class="start">
+          <div class="start__pics" aria-hidden="true"><img src="assets/look-neon.jpg" alt="" loading="lazy" width="1600" height="900"><img src="assets/demo-church.jpg" alt="" loading="lazy" width="960" height="540"><img src="assets/look-documentary.jpg" alt="" loading="lazy" width="1600" height="900"></div>
+          <div><h2>Don’t know where to start?</h2><p>Put an example in the prompt and change it.</p></div>
+          <button class="btn btn--secondary" type="button" id="example">Try an example</button>
+        </div>
       </div>
 
-      <ul class="shots" id="shots" aria-busy="false"></ul>
-
       <section class="final" id="final" aria-labelledby="final-h" hidden>
-        <div class="board__head">
-          <div>
-            <h2 id="final-h">The movie</h2>
-            <p class="board__meta num" id="final-meta"></p>
-          </div>
-          <button class="btn btn--secondary" id="download-btn" type="button">Download MP4</button>
+        <div class="final__head">
+          <div><h2 id="final-h">The movie</h2><p class="board__meta num" id="final-meta"></p></div>
+          <button class="btn btn--primary" id="download-btn" type="button"><svg class="i" aria-hidden="true"><use href="#i-save"/></svg>Download MP4</button>
         </div>
         <div class="frame frame--wide" id="final-frame"></div>
         <p class="hint" id="download-hint"></p>
       </section>
+
+      <ul class="shots" id="shots" aria-busy="false"></ul>
+
+      <footer class="reel" id="reel" aria-label="Timeline">
+        <div class="reel__track" id="reel-track" aria-hidden="true"></div>
+        <div class="reel__foot">
+          <p class="num" id="reel-meta"></p>
+          <button class="btn btn--light" id="export-btn" type="button"></button>
+        </div>
+      </footer>
     </section>
   </main>
-
-  <footer class="reel" id="reel" aria-label="Timeline">
-    <div class="reel__track" id="reel-track" aria-hidden="true"></div>
-    <div class="reel__foot">
-      <p class="num" id="reel-meta">Nothing on the timeline</p>
-      <button class="btn btn--primary" id="export-btn" type="button" disabled>Build the movie</button>
-    </div>
-  </footer>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
   <template id="shot-tpl">
     <li class="shot">
       <button class="shot__open" type="button">
-        <span class="frame" data-frame><span class="frame__label"></span><span class="frame__bar"><span></span></span></span>
+        <span class="frame" data-frame><span class="frame__label"></span><span class="shot__time num"></span><span class="frame__bar"><span></span></span></span>
       </button>
-      <div class="shot__info">
+      <div class="shot__in">
         <p class="shot__title"></p>
-        <span class="num muted shot__time"></span>
-      </div>
-      <p class="shot__line"></p>
-      <div class="shot__foot">
-        <span class="chips"><span class="chip" data-chip="clip"></span></span>
-        <button class="btn btn--secondary shot__next" type="button"></button>
+        <p class="shot__line"></p>
+        <div class="shot__foot"><span class="shot__place"></span><button class="btn btn--secondary shot__next" type="button"></button></div>
       </div>
     </li>
   </template>
+
+  <dialog class="sheet sheet--narrow" id="model-dialog" aria-labelledby="model-h">
+    <div class="sheet__head"><h2 id="model-h">Video model</h2><button class="btn btn--secondary" type="button" data-close>Done</button></div>
+    <div class="stack">
+      <div class="picks">
+        <label class="pick">
+          <input type="radio" name="engine" value="muse">
+          <img src="assets/demo-scene.jpg" alt="" width="1120" height="630">
+          <span class="pick__name">Muse Video 2</span><span class="pick__cost num" data-cost="muse"></span>
+          <span class="pick__note">Best quality: third in blind viewer tests, December 2026. 720p, scenes up to 30 seconds. <span id="muse-sale"></span></span>
+        </label>
+        <label class="pick">
+          <input type="radio" name="engine" value="turbo">
+          <img src="assets/demo-church.jpg" alt="" width="960" height="540">
+          <span class="pick__name">H3 Turbo</span><span class="pick__cost num" data-cost="turbo"></span>
+          <span class="pick__note">Good for drafts. Up to 1080p, scenes up to 15 seconds. Not ranked in those tests.</span>
+        </label>
+      </div>
+      <p class="hint" id="model-hint"></p>
+    </div>
+  </dialog>
+
+  <dialog class="sheet sheet--wide" id="how-dialog" aria-label="How it works">
+    <div class="sheet__head"><span></span><button class="btn btn--secondary" type="button" data-close>Close</button></div>
+    <div id="how-copy"></div>
+  </dialog>
 
   <dialog class="sheet" id="char-dialog" aria-labelledby="cd-title">
     <form id="cast-form">
       <div class="sheet__head">
         <h2 id="cd-title"></h2>
-        <button class="btn btn--secondary" type="button" id="cd-close">Close</button>
+        <button class="btn btn--secondary" type="button" data-close>Close</button>
       </div>
-      <div class="sheet__body">
+      <div class="sheet__body sheet__body--face">
         <div class="sheet__media">
           <div class="frame frame--face" id="face-frame"><span class="frame__label">No face yet</span></div>
-          <div class="cast__acts">
+          <div class="acts">
             <button class="btn btn--secondary" type="button" id="face-make">Generate face</button>
             <label class="btn btn--secondary upload">
               <input type="file" id="face-upload" accept="image/*" class="visually-hidden">
@@ -197,7 +245,7 @@
           </div>
           <p class="hint" id="face-hint">Every scene draws this character from this picture, so they look the same throughout. Use a clear photo of one face, looking at the camera.</p>
         </div>
-        <div class="sheet__side stack">
+        <div class="sheet__side">
           <label class="field">
             <span>Name</span>
             <input type="text" id="cast-name" maxlength="60" autocomplete="off">
@@ -233,7 +281,50 @@
               <label><input type="radio" name="c-age" value="older"><span>Older</span></label>
             </div>
           </fieldset>
-          <button class="btn btn--primary" type="submit" id="cast-save">Save character</button>
+          <div class="acts">
+            <button class="btn btn--primary" type="submit" id="cast-save">Save character</button>
+            <button class="btn btn--text" type="button" id="cast-remove">Remove character</button>
+          </div>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="sheet" id="place-dialog" aria-labelledby="pd-title">
+    <form id="place-form">
+      <div class="sheet__head">
+        <h2 id="pd-title"></h2>
+        <button class="btn btn--secondary" type="button" data-close>Close</button>
+      </div>
+      <div class="sheet__body">
+        <div class="sheet__media">
+          <div class="frame" id="place-frame"><span class="frame__label">No picture yet</span></div>
+          <div class="acts">
+            <button class="btn btn--secondary" type="button" id="place-make">Generate picture</button>
+            <label class="btn btn--secondary upload">
+              <input type="file" id="place-upload" accept="image/*" class="visually-hidden">
+              <span>Upload photo</span>
+            </label>
+          </div>
+          <p class="hint">Every scene set here is made from this picture. Scenes you already made keep their old look until you remake them.</p>
+        </div>
+        <div class="sheet__side">
+          <label class="field">
+            <span>Name</span>
+            <input type="text" id="place-name" maxlength="60" autocomplete="off">
+          </label>
+          <fieldset class="field">
+            <legend>Where is the camera?</legend>
+            <div class="seg seg--2">
+              <label><input type="radio" name="p-inside" value="yes"><span>Inside</span></label>
+              <label><input type="radio" name="p-inside" value="no"><span>Outside</span></label>
+            </div>
+          </fieldset>
+          <label class="field">
+            <span>What it looks like</span>
+            <textarea id="place-look" rows="5" maxlength="400" placeholder="Small wooden church, white walls, two rows of dark pews, tall stained glass windows, altar rail at the front"></textarea>
+          </label>
+          <button class="btn btn--primary" type="submit">Save place</button>
         </div>
       </div>
     </form>
@@ -245,12 +336,12 @@
         <h2 id="sd-title"></h2>
         <p class="num muted" id="sd-time"></p>
       </div>
-      <button class="btn btn--secondary" type="button" id="sd-close">Close</button>
+      <button class="btn btn--secondary" type="button" data-close>Close</button>
     </div>
     <div class="sheet__body">
       <div class="sheet__media">
         <div class="frame" id="sd-frame"><span class="frame__label"></span><span class="frame__bar"><span></span></span></div>
-        <button class="btn btn--text" type="button" id="sd-play">Play scene</button>
+        <button class="btn btn--secondary" type="button" id="sd-play">Play scene</button>
       </div>
       <div class="sheet__side">
         <label class="field">
@@ -258,9 +349,21 @@
           <textarea rows="5" id="sd-shot"></textarea>
         </label>
         <ul class="lines" id="sd-lines"></ul>
-        <dl class="tasks">
-                    <div class="task" id="sd-clip"><dt>Clip</dt><dd class="task__state"></dd><dd class="task__acts"><button class="btn btn--secondary" type="button" data-act="clip"></button></dd></div>
-        </dl>
+        <label class="field" id="sd-place-field">
+          <span>Place</span>
+          <select id="sd-place"></select>
+        </label>
+        <fieldset class="field">
+          <legend>Make it with</legend>
+          <div class="seg seg--2">
+            <label><input type="radio" name="sd-engine" value="muse"><span></span></label>
+            <label><input type="radio" name="sd-engine" value="turbo"><span></span></label>
+          </div>
+        </fieldset>
+        <div class="task" id="sd-clip">
+          <p class="task__state" role="status"></p>
+          <button class="btn btn--primary" type="button" data-act="clip"></button>
+        </div>
       </div>
     </div>
   </dialog>

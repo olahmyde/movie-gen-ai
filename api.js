@@ -60,7 +60,13 @@ const api = (() => {
     deleteFilm: (id) => call(`/api/films/${id}`, undefined, "DELETE"),
     writeScript: (o) => call("/api/script", o),
     makeVoices: (scene, cast) => call("/api/voice", { lines: scene.lines, cast }),
-    // extra: { engine, resolution, cast, lines }; H3 on fal.ai animates the scene's still and speaks the lines
+    // Places and who is on camera, for films written before scenes carried them
+    breakdown: (film) => call("/api/breakdown", { scenes: film.scenes, cast: film.cast }),
+    async makePlace(place, filmLook) {
+      const { id } = await call("/api/place", { ...place, filmLook });
+      return poll(id, undefined, 1500);
+    },
+    // extra: { engine, resolution, cast, lines, place, who }
     async makeClip(scene, onProgress, look, extra = {}) {
       const { id } = await call("/api/clip", { shot: scene.shot, look, seconds: scene.dur, ...extra });
       return { url: await poll(id, onProgress) };
@@ -77,7 +83,10 @@ const api = (() => {
       if (!r.ok) throw new Error(data.detail || `The server answered ${r.status}.`);
       return data.url;
     },
-    buildMovie: (film) => call("/api/movie", { scenes: film.scenes.map((s) => ({ clipUrl: s.clipUrl, voiceUrl: s.voiceUrl })) }),
+    async buildMovie(film, onProgress) {
+      const { id } = await call("/api/movie", { scenes: film.scenes.filter((s) => s.clipUrl).map((s) => ({ clipUrl: s.clipUrl, voiceUrl: s.voiceUrl })) });
+      return { url: await poll(id, onProgress, 1500) };
+    },
   };
 
   let gpu = { state: "stopped", ratePerHour: 0.89, startedAt: null };
@@ -139,6 +148,11 @@ const api = (() => {
       return { url: null };
     },
     async buildMovie() { await wait(1500); return { url: null }; },
+    async breakdown(film) {
+      await wait(900);
+      return { places: [{ name: "The setting", inside: false, look: film.idea.slice(0, 120) }], people: [], scenes: film.scenes.map((s) => ({ place: "The setting", who: s.lines.map((l) => l.who) })) };
+    },
+    async makePlace() { await wait(1500); return null; },
     async makePortrait() { await wait(1500); return null; },
     async uploadPortrait(file) { return URL.createObjectURL(file); }, // demo: shown in this browser only
   };

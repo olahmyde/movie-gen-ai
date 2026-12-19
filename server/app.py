@@ -21,8 +21,8 @@ USERS = DATA / "users.json"
 FAL_KEY = os.environ.get("FAL_KEY", "").strip()  # from a Runpod secret, never committed
 # Both make picture, voices and sound together. H3 animates a still we draw first; Muse takes the pictures of the
 # characters and the place directly. Prices are in app.js.
-FAL_MODELS = {"turbo": "minimax/h3-max-turbo/image-to-video", "max": "minimax/h3-max/image-to-video", "muse": "meta/muse-video-2"}
-MAX_SECONDS = {"turbo": 15, "max": 15, "muse": 30}
+FAL_MODELS = {"turbo": "minimax/h3-max-turbo/image-to-video", "muse": "meta/muse-video-2"}
+MAX_SECONDS = {"turbo": 15, "muse": 30}
 LLM = os.environ.get("MOVIEGEN_LLM", "anthropic/claude-haiku-5.5")  # through fal.ai's any-llm, $0.001 a request
 IDLE_STOP_MIN = int(os.environ.get("MOVIEGEN_IDLE_STOP_MIN", "30"))
 FAKE = os.environ.get("MOVIEGEN_FAKE") == "1"           # local testing without fal.ai
@@ -186,15 +186,17 @@ def breakdown(scenes, cast):
     if FAKE:
         return {"places": [{"name": "Church", "inside": True, "look": "small white wooden church, dark pews in two rows"}],
                 "people": [], "scenes": [{"place": "Church", "who": [c["name"] for c in cast]} for _ in scenes]}
+    have = {c["name"] for c in cast}
+    missing = sorted({l["who"] for s in scenes for l in s["lines"]} - have)
     out = ask_json("You are the continuity supervisor on a short film.", BREAKDOWN_SCHEMA,
-                   "Read this film's scenes in order. " + PLACES_HOW + WHO_HOW + "In people, describe only the characters who speak or play a part "
-                   "but are missing from the cast; leave it empty if nobody is. Use a name from the lines where there is one.\n\nCast: "
+                   "Read this film's scenes in order. " + PLACES_HOW + WHO_HOW + (f"These characters are missing from the cast, so describe each of them in people, "
+                   f"under exactly this name, and include them in who: {', '.join(missing)}." if missing else "Leave people empty.") + "\n\nCast: "
                    + json.dumps(cast) + "\n\nScenes: " + json.dumps([{"number": i + 1, **s} for i, s in enumerate(scenes)]), 0.2)
     by = {s.get("number"): s for s in out["scenes"]}
     return {"places": [as_place(p) for p in out["places"][:12]], "people": [as_cast(c) for c in out["people"][:4]],
             "scenes": [{"place": by.get(i + 1, {}).get("place", ""), "who": by.get(i + 1, {}).get("who", [])} for i in range(len(scenes))]}
 
-def write_script(idea, seconds, look, scene_len=10):
+def write_script(idea, seconds, look, scene_len=10, cast=()):
     n = max(2, math.ceil(seconds / scene_len))    # H3 makes clips of up to 15 s, Muse up to 30
     dur = max(4, min(30, round(seconds / n)))
     if FAKE:
@@ -211,6 +213,7 @@ def write_script(idea, seconds, look, scene_len=10):
                   f"that call them by that name. Everyone who speaks is in the cast. For each character "
                   f"give a one-line look (age, build, face, hair, clothes) and repeat it word for word whenever they appear in a shot, "
                   f"and their voice: woman or man, child, young, adult or older, and an accent that suits the story. "
+                  + (f"The film must use these characters, under exactly these names: {json.dumps(cast)}. Keep every look that is given. " if cast else "")
                   + PLACES_HOW + WHO_HOW + "Each shot happens in that one place and names its characters. Never describe the inside and the "
                   "outside of a building in the same shot. "
                   + ("A scene this long needs two or three beats in its shot, in order. " if dur > 15 else "")
@@ -381,10 +384,11 @@ def height(path):
     r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=height", "-of", "csv=p=0", str(path)], capture_output=True, text=True)
     return int(r.stdout.strip().strip(",") or 0)
 
-def build_movie(scenes):
+def build_movie(job, scenes):
     parts = []
     w, h = (1920, 1080) if any(height(file_of(s["clipUrl"])) >= 1000 for s in scenes if s.get("clipUrl")) else (1280, 720)
-    for s in scenes:
+    for i, s in enumerate(scenes):
+        job["progress"] = i / len(scenes)
         clip, voice = file_of(s.get("clipUrl")), file_of(s.get("voiceUrl"))
         if clip and has_audio(clip):
             voice = clip  # lip-synced clips already carry their voice
@@ -394,7 +398,7 @@ def build_movie(scenes):
         audio = ["-i", str(voice)] if voice else ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
         subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(clip), *audio, "-map", "0:v", "-map", "1:a", "-af", "apad",
                         "-vf", f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1",
-                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "24", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-shortest", str(part)], check=True)
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-r", "24", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-shortest", str(part)], check=True)
         parts.append(part)
     listing = FILES / f"list-{uuid.uuid4().hex}.txt"
     listing.write_text("".join(f"file '{p}'\n" for p in parts))
@@ -493,7 +497,8 @@ def script(body: dict, request: Request):
         raise HTTPException(400, "Describe the film first.")
     seconds = min(max(int(body.get("seconds", 30)), 10), 600)
     scene_len = min(max(int(body.get("sceneSeconds", 10)), 5), 30)
-    return run_now("script", lambda j: write_script(idea, seconds, str(body.get("look", ""))[:100], scene_len))
+    cast = [{"name": str(c.get("name", ""))[:60], "look": str(c.get("look", ""))[:400]} for c in body.get("cast") or [] if isinstance(c, dict)][:6]
+    return run_now("script", lambda j: write_script(idea, seconds, str(body.get("look", ""))[:100], scene_len, cast))
 
 def clean_place(p):
     if not isinstance(p, dict) or not str(p.get("name", "")).strip():
@@ -621,7 +626,11 @@ def clip_status(job_id: str, request: Request):
 @app.post("/api/movie")
 def movie(body: dict, request: Request):
     user(request)
-    return {"url": url_of(run_now("movie", lambda j: build_movie(body.get("scenes", [])[:60])))}
+    scenes = body.get("scenes", [])[:60]
+    if not scenes:
+        raise HTTPException(400, "Make at least one scene first.")
+    # A long film takes minutes to join and Runpod's link drops requests at 100 seconds, so it's a job like the clips
+    return {"id": submit("movie", lambda j: build_movie(j, scenes))["id"]}
 
 @app.get("/files/{name}")
 def files(name: str, request: Request):
@@ -643,7 +652,8 @@ def static(path: str):
     inside = p.is_relative_to(ROOT) and not p.is_relative_to(ROOT / "server") and ".git" not in p.parts
     if not inside or p.suffix not in PUBLIC or not p.is_file():
         raise HTTPException(404, "Not found.")
-    return FileResponse(p)
+    # Pages and styles are checked on every visit, so an update shows at once; pictures may be kept
+    return FileResponse(p, headers={"Cache-Control": "no-cache" if p.suffix in {".html", ".css", ".js"} else "max-age=86400"})
 
 
 def adduser(email):
@@ -663,7 +673,8 @@ if __name__ == "__main__":
         adduser(sys.argv[2])
         sys.exit()
     for lane in LANES:
-        threading.Thread(target=worker, args=(lane,), daemon=True).start()
+        for _ in range(4):  # fal.ai does the heavy work, so one person's clip doesn't hold up the other's script
+            threading.Thread(target=worker, args=(lane,), daemon=True).start()
     threading.Thread(target=idle_watch, daemon=True).start()
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8000")), proxy_headers=True, forwarded_allow_ips="*")

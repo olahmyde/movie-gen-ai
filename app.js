@@ -9,7 +9,6 @@ let store = { films: [], current: null };
 let voiceList = [];
 
 const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-const running = () => true; // every model runs on fal.ai, so the studio is always ready
 const total = (scenes) => scenes.reduce((a, s) => a + s.dur, 0);
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const film = () => store.films.find((f) => f.id === store.current) || store.films[0];
@@ -30,12 +29,20 @@ function busy(btn, label) {
 }
 
 /* ---------- Saving: every change to the open film reaches the server a moment later ---------- */
-function blankFilm() { return { id: crypto.randomUUID(), title: "Untitled film", idea: "", look: "", engine: "turbo", res: "768P", sceneLen: 10, cast: [], scenes: [], movie: null }; }
+function blankFilm() { return { id: crypto.randomUUID(), title: "Untitled film", idea: "", look: "", engine: "muse", res: "768P", length: 30, sceneLen: 10, cast: [], scenes: [], movie: null }; }
 
-/* ---------- H3 on fal.ai makes every clip. Per-second prices from fal's model pages, Dec 2026. ---------- */
-const RATES = { turbo: { "480P": 0.025, "768P": 0.04, "1080P": 0.08 }, max: { "480P": 0.05, "768P": 0.08, "1080P": 0.16 } };
-const ENGINE_NAME = { turbo: "H3 Turbo", max: "H3 Max" };
-const rate = (f = film()) => RATES[f.engine || "turbo"][f.res || "768P"];
+/* ---------- What a clip costs. Per-second prices from fal's model pages, Dec 2026. ---------- */
+const MUSE_SALE_ENDS = Date.parse("2027-01-01T08:00:00Z"); // midnight Pacific
+const museOnSale = () => Date.now() < MUSE_SALE_ENDS;
+const H3_RATES = { "480P": 0.025, "768P": 0.04, "1080P": 0.08 };
+const STILL = 0.04; // H3 animates a still we draw first; Muse works straight from the pictures
+const ENGINE_NAME = { turbo: "H3 Turbo", muse: "Muse Video 2" };
+const filmEngine = (f = film()) => (f.engine === "muse" ? "muse" : "turbo");
+const engineOf = (s, f = film()) => (s.dur > 15 ? "muse" : filmEngine(f)); // H3 stops at 15 seconds
+const perSecond = (engine, f = film()) => (engine === "muse" ? (museOnSale() ? 0.04 : 0.08) : H3_RATES[f.res || "768P"]);
+const clipCost = (dur, engine, f = film()) => dur * perSecond(engine, f) + (engine === "muse" ? 0 : STILL);
+const costOf = (scenes, f = film()) => scenes.reduce((a, s) => a + clipCost(s.dur, engineOf(s, f), f), 0);
+const modelText = (f = film()) => (filmEngine(f) === "muse" ? "Muse Video 2 at 720p" : `H3 Turbo at ${(f.res || "768P").toLowerCase()}`);
 const money = (d) => (d < 1 ? `${Math.round(d * 100)}¢` : `$${d.toFixed(2)}`);
 
 let saveTimer = null, saving = Promise.resolve();
@@ -55,7 +62,6 @@ function setSaveState(text, tone = "") { const el = $("#save-state"); el.textCon
 function remember() { try { localStorage.setItem(CURRENT, store.current); } catch {} }
 
 /* ---------- Status ---------- */
-function renderGpu() { renderBoard(); renderSteps(); renderReel(); }
 $("#sign-out").addEventListener("click", () => { api.signOut(); location.replace("login.html"); });
 
 /* ---------- Library ---------- */
@@ -63,9 +69,11 @@ function showLibrary(on) {
   stopPlayback();
   $("#library").hidden = !on;
   $("#studio").hidden = on;
-  $("#reel").hidden = on;
   $("#bar-title").hidden = on;
-  $("#films-btn").hidden = on;
+  $(on ? "#nav-home" : "#nav-studio").setAttribute("aria-current", "page");
+  $(on ? "#nav-studio" : "#nav-home").removeAttribute("aria-current");
+  try { sessionStorage.setItem("moviegen:view", on ? "home" : "studio"); } catch {}
+  scrollTo(0, 0);
   if (on) renderLibrary(); else render();
 }
 function renderLibrary() {
@@ -99,6 +107,8 @@ function renderLibrary() {
     ul.append(li);
   });
 }
+$("#nav-home").addEventListener("click", () => showLibrary(true));
+$("#nav-studio").addEventListener("click", () => showLibrary(false));
 // The film menu: switch films or start one without leaving the studio.
 $("#film-menu").addEventListener("toggle", (e) => {
   if (e.newState !== "open") return;
@@ -121,8 +131,8 @@ $(".mark").addEventListener("click", (e) => { e.preventDefault(); showLibrary(tr
 $("#film-new").addEventListener("click", () => {
   const f = blankFilm();
   store.films.unshift(f); store.current = f.id; remember(); save();
-  showLibrary(false);
-  $("#title-input").select();
+  showLibrary(false); showTab("script");
+  $("#idea").focus();
 });
 
 /* ---------- Title: edit it right in the bar ---------- */
@@ -134,93 +144,193 @@ $("#title-input").addEventListener("change", (e) => {
 $("#title-input").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === "Escape") e.target.blur(); });
 
 /* ---------- Script ---------- */
-$("#idea-form").addEventListener("submit", async (e) => {
+$("#pane-script").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const form = new FormData(e.target);
-  const idea = String(form.get("idea")).trim();
+  const cur = film(), idea = $("#idea").value.trim();
   if (!idea) return;
-  const cur = film();
-  if (cur.scenes.length && !confirm("Rewrite the script? The scenes, voices and clips of this film are replaced.")) return;
+  if (cur.scenes.length && !confirm("Rewrite the script? The scenes and clips of this film are replaced. Characters you added stay.")) return;
   stopPlayback();
-  const done = busy($("#write-btn"), "Writing the script");
-  $("#empty").hidden = true; $("#final").hidden = true; $("#make-all").hidden = true;
+  writing = true;
+  const { length = 30, sceneLen = 10 } = cur, look = $("#look").value, mine = cur.cast.filter((c) => c.mine);
+  $("#empty").hidden = true; $("#final").hidden = true; $("#write-hint").hidden = true;
   // Placeholder cards in the shape of what's coming
-  const n = Math.max(2, Math.ceil(Number(form.get("length")) / Number(form.get("scenelen"))));
   const list = $("#shots");
   list.setAttribute("aria-busy", "true");
-  list.innerHTML = Array.from({ length: n }, () => `<li class="shot shot--ghost"><span class="frame shimmer"></span><span class="ghostline shimmer"></span><span class="ghostline ghostline--short shimmer"></span></li>`).join("");
+  list.innerHTML = Array.from({ length: Math.max(2, Math.ceil(length / sceneLen)) }, () => `<li class="shot shot--ghost"><span class="frame shimmer"></span><span class="ghostline shimmer"></span><span class="ghostline ghostline--short shimmer"></span></li>`).join("");
   $("#board-meta").textContent = "Writing the scenes, shots and lines";
+  renderGo();
   try {
-    const s = await api.writeScript({ idea, seconds: Number(form.get("length")), sceneSeconds: Number(form.get("scenelen")), look: form.get("look") });
+    const s = await api.writeScript({ idea, seconds: length, sceneSeconds: sceneLen, look, cast: mine.map(({ name, look }) => ({ name, look })) });
     const named = cur.title !== "Untitled film" && cur.title !== "New film" ? cur.title : null; // a film you named keeps your name
-    Object.assign(cur, { idea, look: form.get("look"), engine: form.get("engine"), res: form.get("res"), sceneLen: Number(form.get("scenelen")),
-      movie: null, ...s, scenes: s.scenes.map((x) => ({ ...x, clip: "none" })) });
+    const written = new Map(s.cast.map((c) => [c.name, c]));
+    mine.forEach((c) => { // your characters keep their face, look and voice; the script fills what you left empty
+      const w = written.get(c.name);
+      written.set(c.name, { ...c, look: c.look || w?.look || "", sound: Object.values(c.sound || {}).some(Boolean) ? c.sound : w?.sound || {} });
+    });
+    Object.assign(cur, { idea, look, movie: null, ...s, cast: [...written.values()], scenes: s.scenes.map((x) => ({ ...x, clip: "none" })) });
     if (named) cur.title = named;
     save();
   } catch (err) {
     $("#write-hint").hidden = false; $("#write-hint").dataset.tone = "error";
     $("#write-hint").textContent = `The script didn't come back: ${err.message}`;
   }
-  done();
-  list.setAttribute("aria-busy", "false");
-  render(); renderGpu();
+  writing = false;
+  list.setAttribute("aria-busy", "false"); list.innerHTML = "";
+  render();
 });
-// What the film costs on H3: the whole runtime before a script, then what's left to make.
-function paintCost() {
-  const f = film(), r = rate(f), form = $("#idea-form");
-  const secs = f.scenes.length ? total(f.scenes) : Number(new FormData(form).get("length"));
-  const left = f.scenes.filter((s) => s.clip !== "done").reduce((a, s) => a + s.dur, 0);
-  $("#cost-hint").textContent = `${ENGINE_NAME[f.engine || "turbo"]} at ${(f.res || "768P").toLowerCase()}: ${money(r)} a second, about ${money(secs * r)} for the film`
-    + (f.scenes.length && left < secs ? `, ${money(left * r)} left to make.` : ".") + " A scene with a character's face adds 4¢ for its still.";
-  $("#settings-cost").textContent = $("#cost-hint").textContent;
-  $("#settings-sum").textContent = `${ENGINE_NAME[f.engine || "turbo"]} at ${(f.res || "768P").toLowerCase()}, ${f.sceneLen || 10}-second scenes, ${(f.look || $("#look").value).toLowerCase()}`;
+$("#example").addEventListener("click", () => {
+  const ideas = ["A lighthouse keeper finds a letter he wrote to himself thirty years ago, and reads it aloud before the last storm of the year.",
+    "A bride hides in her grandmother's kitchen an hour before the wedding. Her grandmother hands her an apron and starts making jollof.",
+    "Two night-shift cleaners discover a piano in an empty office, and one of them can really play.",
+    "A taxi driver in Lagos realises his passenger is the teacher who once told him he would amount to nothing."];
+  const i = $("#idea");
+  i.value = ideas[(ideas.indexOf(i.value) + 1) % ideas.length];
+  film().idea = i.value; save(); showTab("script"); i.focus();
+});
+$("#idea").addEventListener("change", (e) => { film().idea = e.target.value.trim(); save(); });
+
+/* ---------- The left panel's tabs ---------- */
+const TABS = ["script", "cast", "places"];
+function showTab(name, focus = false) {
+  TABS.forEach((t) => {
+    const tab = $(`#tab-${t}`), on = t === name;
+    tab.setAttribute("aria-selected", on); tab.tabIndex = on ? 0 : -1;
+    $(`#pane-${t}`).hidden = !on;
+    if (on && focus) tab.focus();
+  });
 }
-$("#settings-open").addEventListener("click", () => $("#settings-dialog").showModal());
-$("#settings-close").addEventListener("click", () => $("#settings-dialog").close());
-$("#look").addEventListener("change", (e) => { film().look = e.target.value; save(); paintCost(); });
-$$('input[name="engine"], input[name="res"], input[name="scenelen"], input[name="length"]').forEach((r) => r.addEventListener("change", () => {
+TABS.forEach((t, i) => {
+  $(`#tab-${t}`).addEventListener("click", () => showTab(t));
+  $(`#tab-${t}`).addEventListener("keydown", (e) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (step) { e.preventDefault(); showTab(TABS[(i + step + 3) % 3], true); }
+  });
+});
+$("#refs-open").addEventListener("click", () => showTab("cast", true));
+
+/* ---------- The big button: always the one next step, with its price ---------- */
+let writing = false, batchRunning = false, batchStop = false;
+function nextStep(f) {
+  const todo = f.scenes.filter((s) => s.clip !== "done" && s.clip !== "busy");
+  if (writing) return { label: "Writing the script", busy: true };
+  if (building) return { label: "Joining the clips", busy: true };
+  if (batchRunning) return { label: batchStop ? "Stopping after this scene" : "Stop after this scene", tone: "stop", off: batchStop, run: () => { batchStop = true; renderGo(); } };
+  if (!f.scenes.length) return { label: "Write the script", cost: "under 1¢", run: () => $("#pane-script").requestSubmit() };
+  if (todo.length) return { label: todo.length === 1 ? "Make the last scene" : `Make ${todo.length} scenes`, cost: money(costOf(todo, f)), run: makeAll };
+  if (f.scenes.some((s) => s.clip === "busy")) return { label: "Making the scene", busy: true };
+  return f.movie ? { label: "Watch the movie", run: exportMovie } : { label: "Join into one movie", cost: "free", run: exportMovie };
+}
+function renderGo() {
+  const n = nextStep(film()), b = $("#go");
+  $("#go-label").textContent = n.label; $("#go-cost").textContent = n.cost || "";
+  b.dataset.tone = n.tone || ""; b.disabled = !!(n.busy || n.off);
+  if (n.busy) b.setAttribute("aria-busy", "true"); else b.removeAttribute("aria-busy");
+  $("#rewrite-btn").hidden = !film().scenes.length || writing || batchRunning;
+  $("#offer").hidden = !museOnSale() || filmEngine() === "muse";
+}
+$("#go").addEventListener("click", () => nextStep(film()).run?.());
+$("#offer-use").addEventListener("click", () => setEngine("muse"));
+
+// What the film costs with each model: the planned runtime before a script, then the real scenes.
+function planned(f) {
+  if (f.scenes.length) return f.scenes;
+  const secs = f.length || 30, n = Math.max(2, Math.ceil(secs / (f.sceneLen || 10)));
+  return Array.from({ length: n }, () => ({ dur: secs / n }));
+}
+const MODEL = { muse: { pic: "assets/demo-scene.jpg", note: "Best quality, scenes up to 30 seconds" }, turbo: { pic: "assets/demo-church.jpg", note: "Good for drafts, scenes up to 15 seconds" } };
+function paintSettings() {
+  const f = film(), e = filmEngine(f), scenes = planned(f);
+  $("#model-big").textContent = $("#model-name").textContent = ENGINE_NAME[e];
+  $("#model-note").textContent = MODEL[e].note;
+  if ($("#model-pic").getAttribute("src") !== MODEL[e].pic) $("#model-pic").src = MODEL[e].pic;
+  setRadio("engine", e);
+  $("#length").value = String(f.length || 30);
+  $("#scenelen").value = String(f.sceneLen || 10);
+  $('#scenelen option[value="30"]').disabled = e !== "muse";
+  // Muse makes one size; H3 lets you choose
+  const res = $("#res");
+  $('option[value="720P"]', res)?.remove();
+  if (e === "muse") res.append(new Option("720p", "720P"));
+  res.value = e === "muse" ? "720P" : f.res || "768P"; res.disabled = e === "muse";
+  if (f.look) $("#look").value = f.look;
+  $$("[data-cost]").forEach((el) => {
+    el.textContent = `${money(scenes.reduce((a, s) => a + clipCost(s.dur, s.dur > 15 ? "muse" : el.dataset.cost), 0))} this film`;
+  });
+  $("#muse-sale").textContent = museOnSale() ? "On sale until 1 January, then twice the price." : "";
+  $("#model-hint").textContent = scenes.some((s) => s.dur > 15) ? "Scenes longer than 15 seconds are always made with Muse."
+    : "Prices are estimates, paid to fal.ai when a scene is made. You can also switch model for a single scene.";
+  renderGo();
+}
+function setEngine(e) {
   const f = film();
-  if (r.name === "engine") f.engine = r.value;
-  if (r.name === "res") f.res = r.value;
-  if (r.name === "scenelen") f.sceneLen = Number(r.value);
-  save(); paintCost(); renderBoard();
-}));
+  f.engine = e;
+  if (e !== "muse" && f.sceneLen > 15) f.sceneLen = 15;
+  save(); paintSettings(); renderBoard();
+}
+$$('input[name="engine"]').forEach((r) => r.addEventListener("change", () => setEngine(r.value)));
+$("#model-open").addEventListener("click", () => $("#model-dialog").showModal());
+const setting = (id, key, read = (v) => v) => $(id).addEventListener("change", (e) => { film()[key] = read(e.target.value); save(); paintSettings(); renderBoard(); });
+setting("#length", "length", Number); setting("#scenelen", "sceneLen", Number); setting("#res", "res"); setting("#look", "look");
+$$("[data-close]").forEach((b) => b.addEventListener("click", () => b.closest("dialog").close()));
+$("#how-copy").append($("#empty .how").cloneNode(true));
+$("#how-open").addEventListener("click", () => $("#how-dialog").showModal());
 
 /* ---------- Cast: pick a character, narrow down, play, save ---------- */
 let castChar = null; // name of the character open in the sheet
 function renderCast() {
   const f = film();
-  $("#cast").hidden = !f.cast.length;
-  if (!f.cast.length) return;
   f.cast.forEach((c) => { // films cast before H3 picked a library voice; keep what it sounded like
     if (!c.sound) { const v = voiceById(c.voice); c.sound = { accent: v?.accent || "", gender: v?.gender || "", age: v?.age || "", notes: "" }; }
   });
   const missing = f.cast.filter((c) => !c.portrait).length;
-  $("#cast-hint").textContent = missing ? "Give each character a face so they look the same in every scene." : "Every character has a face, used in every scene.";
+  $("#tab-cast").textContent = f.cast.length ? `Cast (${f.cast.length})` : "Cast";
+  renderRefs();
+  $("#cast-hint").textContent = !f.cast.length ? "The script brings its own characters. To use someone in particular, add them here first, with a photo if you have one." : missing ? "Anyone without a face gets one the first time they appear. Open a character to choose it yourself." : "Every character has a face, used in every scene.";
   const ul = $("#cast-list");
   ul.innerHTML = "";
   f.cast.forEach((c) => {
     const li = document.createElement("li"), b = document.createElement("button");
     b.type = "button"; b.className = "castrow";
-    b.innerHTML = `<span class="castrow__face"></span><span class="castrow__text"><span class="castrow__name"></span><span class="castrow__meta"></span></span><span class="castrow__edit">Edit</span>`;
+    b.innerHTML = `<span class="castrow__face"></span><span class="castrow__text"><span class="castrow__name"></span><span class="castrow__meta"></span></span><svg class="i" aria-hidden="true"><use href="#i-next"/></svg>`;
     if (c.portrait) $(".castrow__face", b).append(Object.assign(document.createElement("img"), { src: c.portrait, alt: "" }));
     else $(".castrow__face", b).textContent = c.name.slice(0, 1);
     $(".castrow__name", b).textContent = c.name;
     const voice = [c.sound?.accent, c.sound?.gender].filter(Boolean).join(" ");
     $(".castrow__meta", b).textContent = (c.portrait ? "Face set" : "No face yet") + (voice ? `, ${voice} voice` : "");
-    if (!c.portrait) b.dataset.missing = "";
     b.setAttribute("aria-label", `Edit ${c.name}`);
     b.addEventListener("click", () => openChar(c.name));
     li.append(b); ul.append(li);
   });
 }
+// The faces and places going into this film, as small round pictures
+function renderRefs() {
+  const f = film(), pics = [...f.cast.map((c) => c.portrait), ...(f.places || []).map((p) => p.picture)].filter(Boolean), box = $("#refs-pics");
+  box.innerHTML = pics.length ? "" : ["face", "place", "voice"].map((i) => `<svg class="i" aria-hidden="true"><use href="#i-${i}"/></svg>`).join("");
+  pics.slice(0, pics.length > 5 ? 4 : 5).forEach((src) => box.append(Object.assign(document.createElement("img"), { src, alt: "" })));
+  if (pics.length > 5) box.append(Object.assign(document.createElement("span"), { className: "refs__more", textContent: `+${pics.length - 4}` }));
+  $("#refs-note").textContent = pics.length ? "Used in every scene they appear in" : "Optional. Add a photo or let the script choose";
+}
+$("#cast-add").addEventListener("click", () => {
+  const f = film();
+  let n = 1, name = "New character";
+  while (f.cast.some((c) => c.name === name)) name = `New character ${++n}`;
+  f.cast.push({ name, look: "", sound: { accent: "", gender: "", age: "", notes: "" }, mine: true });
+  save(); renderCast(); openChar(name);
+  $("#cast-name").select();
+});
+$("#cast-remove").addEventListener("click", () => {
+  const f = film(), c = castMember();
+  if (f.scenes.some((s) => s.who?.includes(c.name) || s.lines.some((l) => l.who === c.name))) return toast(`${c.name} is in the script. Rewrite the script to take them out.`);
+  f.cast = f.cast.filter((x) => x !== c);
+  save(); renderCast();
+  $("#char-dialog").close();
+});
 function openChar(name) {
   castChar = name;
   loadCastFilters();
   $("#cd-title").textContent = name;
   $("#char-dialog").showModal();
 }
-$("#cd-close").addEventListener("click", () => $("#char-dialog").close());
 const castMember = () => film().cast.find((x) => x.name === castChar);
 function paintFace(c) {
   const frame = $("#face-frame");
@@ -277,7 +387,10 @@ $("#cast-form").addEventListener("submit", (e) => {
   if (!name) { $("#cast-name").focus(); return toast("Give the character a name."); }
   if (name !== c.name && f.cast.some((x) => x.name.toLowerCase() === name.toLowerCase())) return toast(`There's already a character called ${name}.`);
   if (name !== c.name) { // the script follows the new name
-    f.scenes.forEach((s) => s.lines.forEach((l) => { if (l.who === c.name) l.who = name; }));
+    f.scenes.forEach((s) => {
+      s.lines.forEach((l) => { if (l.who === c.name) l.who = name; });
+      s.who = s.who?.map((n) => (n === c.name ? name : n));
+    });
     c.name = name; castChar = name;
   }
   c.look = $("#cast-look").value.trim();
@@ -286,6 +399,122 @@ $("#cast-form").addEventListener("submit", (e) => {
   save(); renderCast(); renderBoard();
   $("#char-dialog").close();
   toast(`Saved ${c.name}.`);
+});
+
+/* ---------- Places: one picture each, used by every scene set there ---------- */
+let placeOpen = null; // the place in the sheet
+function renderPlaces() {
+  const f = film(), places = f.places || [];
+  $("#tab-places").textContent = places.length ? `Places (${places.length})` : "Places";
+  renderRefs();
+  $("#places-setup").hidden = !!places.length || !f.scenes.length;
+  $("#place-add").hidden = !places.length;
+  $("#places-hint").textContent = !f.scenes.length ? "Write the script first. Every place it uses appears here, with one picture that all its scenes share." : places.length ? "Scenes in the same place share one picture, so it looks the same each time."
+    : "This film's scenes don't have set places yet, so each one can look different. We can read the script and set them up for under 1¢.";
+  const ul = $("#place-list");
+  ul.innerHTML = "";
+  places.forEach((p) => {
+    const li = document.createElement("li"), b = document.createElement("button"), n = f.scenes.filter((s) => s.place === p.name).length;
+    b.type = "button"; b.className = "castrow";
+    b.innerHTML = `<span class="castrow__face"></span><span class="castrow__text"><span class="castrow__name"></span><span class="castrow__meta"></span></span><svg class="i" aria-hidden="true"><use href="#i-next"/></svg>`;
+    if (p.picture) $(".castrow__face", b).append(Object.assign(document.createElement("img"), { src: p.picture, alt: "" }));
+    else $(".castrow__face", b).textContent = p.name.slice(0, 1);
+    $(".castrow__name", b).textContent = p.name;
+    $(".castrow__meta", b).textContent = `${p.inside ? "Inside" : "Outside"}, ${n} scene${n === 1 ? "" : "s"}${p.picture ? "" : ", no picture yet"}`;
+    b.setAttribute("aria-label", `Edit ${p.name}`);
+    b.addEventListener("click", () => openPlace(p));
+    li.append(b); ul.append(li);
+  });
+}
+async function setupPlaces(f) {
+  const b = await api.breakdown(f);
+  f.places = b.places;
+  b.people.forEach((c) => { if (!f.cast.some((x) => x.name === c.name)) f.cast.push(c); });
+  f.scenes.forEach((s, i) => Object.assign(s, b.scenes[i]));
+  save();
+  if (film() === f) { renderCast(); renderPlaces(); renderBoard(); }
+}
+$("#places-setup").addEventListener("click", async (e) => {
+  const done = busy(e.currentTarget, "Reading the script");
+  try { await once(`places:${film().id}`, () => setupPlaces(film())); } catch (err) { toast(`The places didn't come back: ${err.message}`); }
+  done();
+});
+// Two scenes made at once must share one new picture, not draw one each.
+const pending = new Map();
+function once(key, fn) {
+  if (!pending.has(key)) pending.set(key, fn().finally(() => pending.delete(key)));
+  return pending.get(key);
+}
+// Before a scene is made, its place and everyone in it get a picture if they don't have one.
+async function ensurePictures(f, s) {
+  if (api.demo) return;
+  if (!f.places?.length) await once(`places:${f.id}`, () => setupPlaces(f));
+  const names = new Set([...(s.who || []), ...s.lines.map((l) => l.who)]), place = f.places.find((p) => p.name === s.place);
+  await Promise.all([
+    ...f.cast.filter((c) => names.has(c.name) && c.look && !c.portrait).map((c) => once(`face:${f.id}:${c.name}`, async () => { c.portrait = await api.makePortrait(c.name, c.look, f.look); })),
+    ...(place?.look && !place.picture ? [once(`place:${f.id}:${place.name}`, async () => { place.picture = await api.makePlace(place, f.look); })] : []),
+  ]);
+  save();
+  if (film() === f) { renderCast(); renderPlaces(); }
+}
+$("#place-add").addEventListener("click", () => {
+  const f = film();
+  let n = 1, name = "New place";
+  while (f.places.some((p) => p.name === name)) name = `New place ${++n}`;
+  f.places.push({ name, inside: true, look: "" });
+  save(); renderPlaces(); openPlace(f.places.at(-1));
+  $("#place-name").select();
+});
+function paintPlace(p) {
+  const frame = $("#place-frame");
+  $("img", frame)?.remove();
+  $(".frame__label", frame).textContent = p.picture ? "" : "No picture yet";
+  if (p.picture) frame.prepend(Object.assign(document.createElement("img"), { className: "frame__pic", src: p.picture, alt: p.name }));
+  $("#place-make").textContent = p.picture ? "Try another picture" : "Generate picture";
+}
+function openPlace(p) {
+  placeOpen = p;
+  $("#pd-title").textContent = p.name;
+  $("#place-name").value = p.name; $("#place-look").value = p.look;
+  setRadio("p-inside", p.inside ? "yes" : "no");
+  paintPlace(p);
+  $("#place-dialog").showModal();
+}
+function readPlace(p) { p.look = $("#place-look").value.trim(); p.inside = radio("p-inside") === "yes"; }
+async function setPlacePicture(p, get, failed) {
+  const frame = $("#place-frame");
+  frame.classList.add("shimmer");
+  try {
+    const url = await get();
+    if (url) p.picture = url; else toast("Pictures need the studio server; demo mode can’t make one.");
+    film().movie = null; save(); renderPlaces();
+  } catch (err) { toast(`${failed}: ${err.message}`); }
+  frame.classList.remove("shimmer");
+  if (placeOpen === p) paintPlace(p);
+}
+$("#place-make").addEventListener("click", async (e) => {
+  const p = placeOpen;
+  readPlace(p);
+  if (!p.look) { $("#place-look").focus(); return toast("Describe what the place looks like first."); }
+  const done = busy(e.currentTarget, "Generating the picture");
+  await setPlacePicture(p, () => api.makePlace(p, film().look), "The picture didn't come out");
+  done(); paintPlace(p);
+});
+$("#place-upload").addEventListener("change", (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (file) setPlacePicture(placeOpen, () => api.uploadPortrait(file), "That photo didn't upload");
+});
+$("#place-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const f = film(), p = placeOpen, name = $("#place-name").value.trim().replace(/\s+/g, " ");
+  if (!name) { $("#place-name").focus(); return toast("Give the place a name."); }
+  if (f.places.some((x) => x !== p && x.name.toLowerCase() === name.toLowerCase())) return toast(`There's already a place called ${name}.`);
+  f.scenes.forEach((s) => { if (s.place === p.name) s.place = name; });
+  p.name = name; readPlace(p);
+  save(); renderPlaces();
+  $("#place-dialog").close();
+  toast(`Saved ${name}.`);
 });
 
 let voicePlayer = null;
@@ -328,7 +557,7 @@ function setBar(frame, p) { const bar = $(".frame__bar > span", frame); if (bar)
 /* ---------- Playback ---------- */
 let playback = null;
 function stopPlayback() { playback?.stop(); playback = null; }
-// H3 clips carry their own voices and sound; clips from before H3 play the scene's voice beside them.
+// New clips carry their own voices and sound; clips from before H3 play the scene's voice beside them.
 const ownSound = (s) => !!s.clipUrl && (s.lipsync || ["premium", "h3"].includes(s.clipQuality));
 function voiceOf(s) {
   voicePlayer?.pause();
@@ -371,41 +600,31 @@ function render() {
   const f = film();
   $("#title-input").value = f.title;
   $("#idea").value = f.idea;
-  if (f.look) $("#look").value = f.look;
-  setRadio("engine", f.engine || "turbo"); setRadio("res", f.res || "768P"); setRadio("scenelen", String(f.sceneLen || 10)); paintCost();
-  $("#write-btn").textContent = f.scenes.length ? "Rewrite the script" : "Write the script";
+  $("#rewrite-btn").hidden = !f.scenes.length;
   $("#empty").hidden = !!f.scenes.length;
-  renderCast(); renderBoard(); renderSteps(); renderReel(); renderFinal();
+  paintSettings(); renderCast(); renderPlaces(); renderBoard(); renderReel(); renderFinal();
 }
 
 function renderBoard() {
   const f = film();
   if (!f || $("#shots").getAttribute("aria-busy") === "true") return;
-  $("#board-meta").textContent = f.scenes.length ? `${f.scenes.length} scenes, ${fmt(total(f.scenes))}, ${ENGINE_NAME[f.engine || "turbo"]} at ${(f.res || "768P").toLowerCase()}` : "";
-  paintCost();
+  $("#board-meta").textContent = f.scenes.length ? `${f.scenes.length} scenes, ${fmt(total(f.scenes))}, ${modelText(f)}` : "";
+  renderGo();
   const ul = $("#shots");
   ul.innerHTML = "";
   f.scenes.forEach((s, i) => ul.append(shotCard(s, i)));
-  const todo = f.scenes.filter((s) => s.clip !== "done").length;
-  const all = $("#make-all");
-  all.hidden = !f.scenes.length || (!todo && !batchRunning);
-  all.disabled = !running() || batchRunning;
-  all.textContent = batchRunning ? "Making every scene" : `Make every scene (${todo} left)`;
-  if (batchRunning) all.setAttribute("aria-busy", "true"); else all.removeAttribute("aria-busy");
   if ($("#shot-dialog").open) paintSheet();
 }
 
-const CHIP = { none: "Clip", busy: "Clip", done: "Clip", error: "Clip failed" };
 function shotCard(s, i) {
   const li = $("#shot-tpl").content.firstElementChild.cloneNode(true);
   li.dataset.id = s.id;
   $(".shot__title", li).textContent = s.title;
-  $(".shot__time", li).textContent = `${s.dur} s, from ${fmt(s.start)}`;
-  $(".shot__line", li).textContent = s.lines.length ? `${s.lines[0].who}: “${s.lines[0].text}”` : "No lines";
+  $(".shot__time", li).textContent = `${s.dur} s${s.madeWith && s.clip === "done" ? `, ${s.madeWith === "muse" ? "Muse" : "H3"}` : ""}`;
+  $(".shot__line", li).textContent = s.lines.length ? `${s.lines[0].who}: “${s.lines[0].text}”` : s.shot;
+  $(".shot__place", li).textContent = s.place || "";
   s.face = film().cast.find((c) => c.name === s.lines[0]?.who)?.portrait;
   paintFrame($("[data-frame]", li), s);
-  const chip = $('[data-chip="clip"]', li);
-  chip.textContent = CHIP[s.clip]; chip.dataset.state = s.clip;
   $(".shot__open", li).setAttribute("aria-label", `Open ${s.title}`);
   $(".shot__open", li).addEventListener("click", () => openSheet(s.id));
   // One next step per card: make the clip, then watch it.
@@ -413,8 +632,7 @@ function shotCard(s, i) {
   if (s.clip === "busy") {
     next.textContent = "Rendering"; next.disabled = true; next.setAttribute("aria-busy", "true");
   } else if (s.clip !== "done") {
-    next.textContent = `${s.clip === "error" ? "Retry clip" : "Make clip"}, ${money(s.dur * rate())}`;
-    next.disabled = !running();
+    next.textContent = `${s.clip === "error" ? "Retry clip" : "Make clip"}, ${money(clipCost(s.dur, engineOf(s)))}`;
     next.addEventListener("click", () => runTask(s));
   } else {
     next.textContent = "Watch";
@@ -424,10 +642,10 @@ function shotCard(s, i) {
 }
 
 /* ---------- The scene sheet ---------- */
-let sheetId = null;
+let sheetId = null, sheetEngine = "turbo"; // the sheet can make one scene with the other model
 const sheetScene = () => film().scenes.find((s) => s.id === sheetId);
 function openSheet(id, autoplay = false) {
-  sheetId = id;
+  sheetId = id; sheetEngine = engineOf(sheetScene());
   paintSheet(true);
   $("#shot-dialog").showModal();
   if (autoplay) play($("#sd-frame"), [sheetScene()], $("#sd-play"));
@@ -439,6 +657,9 @@ function paintSheet(full = false) {
   $("#sd-time").textContent = `${fmt(s.start)} to ${fmt(s.start + s.dur)}`;
   if (full) {
     $("#sd-shot").value = s.shot;
+    const places = film().places || [];
+    $("#sd-place-field").hidden = !places.length;
+    $("#sd-place").replaceChildren(...places.map((p) => new Option(`${p.name}, ${p.inside ? "inside" : "outside"}`, p.name, false, p.name === s.place)));
     const ul = $("#sd-lines");
     ul.innerHTML = "";
     s.lines.forEach((l, n) => {
@@ -458,17 +679,23 @@ function paintSheet(full = false) {
   }
   if (playback?.frame !== $("#sd-frame")) paintFrame($("#sd-frame"), s);
   $("#sd-play").disabled = s.clip !== "done";
-  const row = $("#sd-clip"), state = $(".task__state", row), btn = $('[data-act="clip"]', row), cost = money(s.dur * rate());
+  const row = $("#sd-clip"), state = $(".task__state", row), btn = $('[data-act="clip"]', row), cost = money(clipCost(s.dur, sheetEngine));
+  $$('input[name="sd-engine"]').forEach((r) => {
+    r.checked = r.value === sheetEngine;
+    r.disabled = s.clip === "busy" || (r.value === "turbo" && s.dur > 15);
+    r.nextElementSibling.textContent = r.disabled && s.dur > 15 ? `${ENGINE_NAME[r.value]}, up to 15 s` : `${ENGINE_NAME[r.value]}, ${money(clipCost(s.dur, r.value))}`;
+  });
   row.dataset.state = s.clip; state.dataset.tone = s.clip;
-  state.textContent = { none: `Not made yet. About ${cost} a take.`, busy: "Rendering", done: `Ready. A remake costs about ${cost}.`, error: `Failed: ${s.err || "try again"}` }[s.clip];
+  state.textContent = { none: `Not made yet. About ${cost} a take.`, busy: "Rendering", done: `${s.madeWith ? `Made with ${ENGINE_NAME[s.madeWith]}.` : "Ready."} A remake costs about ${cost}.`, error: `Failed: ${s.err || "try again"}` }[s.clip];
   btn.textContent = { none: "Make clip", busy: "Rendering", done: "Remake clip", error: "Try again" }[s.clip];
-  btn.disabled = !running() || s.clip === "busy";
+  btn.disabled = s.clip === "busy";
   if (s.clip === "busy") btn.setAttribute("aria-busy", "true"); else btn.removeAttribute("aria-busy");
 }
-$("#sd-close").addEventListener("click", () => $("#shot-dialog").close());
 $("#shot-dialog").addEventListener("close", () => { if (playback?.frame === $("#sd-frame")) stopPlayback(); });
 $("#sd-play").addEventListener("click", () => (playback?.frame === $("#sd-frame") ? stopPlayback() : play($("#sd-frame"), [sheetScene()], $("#sd-play"))));
-$('#sd-clip [data-act="clip"]').addEventListener("click", () => runTask(sheetScene()));
+$('#sd-clip [data-act="clip"]').addEventListener("click", () => runTask(sheetScene(), sheetEngine));
+$$('input[name="sd-engine"]').forEach((r) => r.addEventListener("change", () => { sheetEngine = r.value; paintSheet(); }));
+$("#sd-place").addEventListener("change", (e) => { sheetScene().place = e.target.value; save(); renderPlaces(); });
 $("#sd-shot").addEventListener("change", (e) => {
   const s = sheetScene();
   s.shot = e.target.value;
@@ -476,8 +703,8 @@ $("#sd-shot").addEventListener("change", (e) => {
   save(); renderBoard(); renderReel();
 });
 
-/* ---------- Making clips: a still from the script, then H3 animates it and speaks the lines ---------- */
-async function runTask(s) {
+/* ---------- Making clips: from the pictures of the place and the people in it ---------- */
+async function runTask(s, engine = s && engineOf(s)) {
   const f = film();
   if (!s || s.clip === "busy") return;
   s.clip = "busy"; delete s.err; delete s.still;
@@ -490,46 +717,35 @@ async function runTask(s) {
     if (sheetId === s.id) setBar($("#sd-frame"), p);
   };
   try {
+    await ensurePictures(f, s);
     s.clipUrl = (await api.makeClip(s, onProgress, f.look, {
-      engine: f.engine || "turbo", resolution: f.res || "768P", lines: s.lines,
+      engine, resolution: f.res || "768P", lines: s.lines, who: s.who || [], place: f.places?.find((p) => p.name === s.place) || null,
       cast: f.cast.map((c) => ({ name: c.name, look: c.look || "", sound: c.sound || {}, portrait: c.portrait || "" })),
     })).url;
-    s.lipsync = false; s.clipQuality = "h3";
+    s.lipsync = false; s.clipQuality = "h3"; s.madeWith = engine; // "h3" here means: carries its own sound
     f.movie = null; // anything new makes the built movie out of date
     s.clip = "done";
   } catch (err) {
     s.clip = "error"; s.err = err.message;
   }
-  save(); renderBoard(); renderSteps(); renderReel(); renderFinal();
+  save(); renderBoard(); renderReel(); renderFinal();
 }
 
-let batchRunning = false;
-$("#make-all").addEventListener("click", async () => {
+async function makeAll() {
   const f = film(), todo = f.scenes.filter((s) => s.clip !== "done" && s.clip !== "busy");
-  const secs = todo.reduce((a, s) => a + s.dur, 0);
-  if (!api.demo && !confirm(`Make ${todo.length} scenes on ${ENGINE_NAME[f.engine || "turbo"]} at ${(f.res || "768P").toLowerCase()}? About ${money(secs * rate(f))} on fal.ai.`)) return;
-  batchRunning = true; renderBoard();
+  if (!api.demo && !confirm(`Make ${todo.length} scenes with ${modelText(f)}? About ${money(costOf(todo, f))} on fal.ai.`)) return;
+  batchRunning = true; batchStop = false; renderBoard();
   for (const s of todo) {
-    if (film() !== f || !running()) break;
+    if (film() !== f || batchStop) break;
     await runTask(s);
   }
-  batchRunning = false; renderBoard();
+  const stopped = batchStop;
+  batchRunning = batchStop = false; renderBoard();
   const left = f.scenes.filter((s) => s.clip !== "done").length;
-  toast(left ? `${left} scenes still need work. Check the ones marked failed.` : "Every scene is made. Build the movie when you’re ready.");
-});
-
-/* ---------- Steps, reel and the movie ---------- */
-function renderSteps() {
-  const f = film();
-  if (!f) return;
-  const done = { script: f.scenes.length > 0, clips: f.scenes.length > 0 && f.scenes.every((s) => s.clip === "done"), movie: !!f.movie };
-  let current = false;
-  $$("#steps li").forEach((li) => {
-    const state = done[li.dataset.step] ? "done" : current ? "todo" : ((current = true), "current");
-    li.dataset.state = state;
-    if (state === "current") li.setAttribute("aria-current", "step"); else li.removeAttribute("aria-current");
-  });
+  toast(stopped ? `Stopped. ${left} scenes left.` : left ? `${left} scenes still need work. Check the ones marked failed.` : "Every scene is made. Join them into one movie when you’re ready.");
 }
+
+/* ---------- Timeline and the movie ---------- */
 function renderReel() {
   const f = film(), track = $("#reel-track");
   if (!f) return;
@@ -544,13 +760,14 @@ function renderReel() {
     d.append(Object.assign(document.createElement("span"), { textContent: s.title }));
     track.append(d);
   });
-  const done = f.scenes.filter((s) => s.clip === "done");
-  const all = f.scenes.length > 0 && done.length === f.scenes.length;
-  $("#reel-meta").textContent = f.scenes.length ? `${fmt(total(done))} of ${fmt(total(f.scenes))} rendered, ${done.length} of ${f.scenes.length} clips` : "Nothing on the timeline";
+  const done = f.scenes.filter((s) => s.clip === "done"), all = done.length === f.scenes.length;
+  $("#reel").hidden = !f.scenes.length;
+  $("#reel-meta").textContent = all ? `All ${done.length} clips ready, ${fmt(total(done))}` : `${done.length} of ${f.scenes.length} clips ready, ${fmt(total(done))} of ${fmt(total(f.scenes))}`;
+  // Join at any point: what's ready becomes one video, and you can join again when there's more
   const btn = $("#export-btn");
-  if (btn.getAttribute("aria-busy") === "true") return;
-  btn.textContent = f.movie ? "Watch the movie" : "Build the movie";
-  btn.disabled = f.movie ? false : !all || !running();
+  btn.textContent = building ? "Joining the clips" : f.movie ? "Watch the movie" : all ? "Join into one movie" : done.length > 1 ? `Join the ${done.length} ready clips` : "Join into one movie";
+  btn.disabled = building || (!f.movie && done.length < Math.min(2, f.scenes.length));
+  renderGo();
 }
 function setReel(id, p) { const el = $(`.reel__span[data-id="${id}"]`); if (el) el.style.setProperty("--fill", p); }
 
@@ -558,24 +775,26 @@ function renderFinal() {
   const f = film();
   $("#final").hidden = !f.movie;
   if (!f.movie) return;
-  $("#final-meta").textContent = `${fmt(total(f.scenes))}, ${f.scenes.length} scenes, built ${new Date(f.movie.builtAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}`;
+  $("#final-meta").textContent = `${f.movie.count && f.movie.count < f.scenes.length ? `${f.movie.count} of ${f.scenes.length} scenes so far` : `${f.scenes.length} scenes, ${fmt(total(f.scenes))}`}, joined ${new Date(f.movie.builtAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}`;
   const frame = $("#final-frame");
   if (!$(".frame__label", frame)) frame.append(Object.assign(document.createElement("span"), { className: "frame__label" }));
   paintFrame(frame, { title: f.title, clip: "done", clipUrl: f.movie.url }, { controls: true });
   $("#download-btn").disabled = !f.movie.url;
   $("#download-hint").textContent = f.movie.url ? "" : "In demo mode there's no file to download. With the server connected, this saves the MP4.";
 }
-$("#export-btn").addEventListener("click", async (e) => {
-  const f = film(), btn = e.currentTarget;
+let building = false;
+async function exportMovie() {
+  const f = film();
   if (!f.movie) {
-    const done = busy(btn, "Building the movie");
-    try { f.movie = { ...(await api.buildMovie(f)), builtAt: Date.now() }; save(); }
+    building = true; renderReel();
+    try { f.movie = { ...(await api.buildMovie(f, (p) => { $("#export-btn").textContent = `Joining the clips, ${Math.round(p * 100)}%`; })), count: f.scenes.filter((s) => s.clip === "done").length, builtAt: Date.now() }; save(); }
     catch (err) { toast(`The movie didn't build: ${err.message}`); }
-    done();
-    renderSteps(); renderReel(); renderFinal();
+    building = false;
+    renderReel(); renderFinal();
   }
-  if (f.movie) $("#final").scrollIntoView({ behavior: reduced() ? "auto" : "smooth" });
-});
+  if (f.movie) $("#final").scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block: "start" });
+}
+$("#export-btn").addEventListener("click", exportMovie);
 $("#download-btn").addEventListener("click", () => {
   const f = film(), u = f.movie?.url;
   if (u) Object.assign(document.createElement("a"), { href: u, download: `${f.title}.mp4` }).click();
@@ -602,7 +821,8 @@ Promise.all([
   try { last = localStorage.getItem(CURRENT); } catch {}
   store.current = store.films.some((f) => f.id === last) ? last : store.films[0].id;
   setSaveState(films.length ? "Saved" : "");
-  // Several films: start in the library. One or none: straight into the studio.
-  showLibrary(store.films.length > 1 && !last);
-  renderGpu();
+  // Signing in lands on Home; reloading stays where you were.
+  let view = null;
+  try { view = sessionStorage.getItem("moviegen:view"); } catch {}
+  showLibrary(view !== "studio");
 });
