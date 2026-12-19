@@ -1,13 +1,13 @@
 """MovieGenAI server: serves the studio and a small JSON API behind a password.
 
 No GPU: every model runs on fal.ai, paid per use, with one key (the FAL_KEY secret).
-Scripts come from a language model, stills and faces from Z-Image Turbo, and clips, with
-their voices and sound, from MiniMax H3.
+Scripts come from a language model, faces and places from Z-Image Turbo, and clips, with
+their voices and sound, from MiniMax H3 or Meta's Muse Video 2.
 
     python app.py adduser you@example.com     # set a password (asks for it)
     python app.py                             # serve on :8000
 """
-import getpass, hashlib, hmac, json, math, os, queue, secrets, shutil, subprocess, sys, threading, time, uuid
+import getpass, hashlib, hmac, json, math, os, queue, re, secrets, shutil, subprocess, sys, threading, time, uuid
 import urllib.request
 from pathlib import Path
 
@@ -19,8 +19,10 @@ DATA = Path(os.environ.get("MOVIEGEN_DATA", "/workspace/moviegen"))
 FILES = DATA / "files"
 USERS = DATA / "users.json"
 FAL_KEY = os.environ.get("FAL_KEY", "").strip()  # from a Runpod secret, never committed
-# H3 on fal.ai makes every clip: picture, voices and sound together. Per-second prices from fal's model pages, Dec 2026.
-FAL_MODELS = {"turbo": "minimax/h3-max-turbo/image-to-video", "max": "minimax/h3-max/image-to-video"}
+# Both make picture, voices and sound together. H3 animates a still we draw first; Muse takes the pictures of the
+# characters and the place directly. Prices are in app.js.
+FAL_MODELS = {"turbo": "minimax/h3-max-turbo/image-to-video", "max": "minimax/h3-max/image-to-video", "muse": "meta/muse-video-2"}
+MAX_SECONDS = {"turbo": 15, "max": 15, "muse": 30}
 LLM = os.environ.get("MOVIEGEN_LLM", "anthropic/claude-haiku-5.5")  # through fal.ai's any-llm, $0.001 a request
 IDLE_STOP_MIN = int(os.environ.get("MOVIEGEN_IDLE_STOP_MIN", "30"))
 FAKE = os.environ.get("MOVIEGEN_FAKE") == "1"           # local testing without fal.ai
@@ -140,56 +142,128 @@ def download(url, suffix):
         shutil.copyfileobj(r, f)
     return out
 
+PLACES_SCHEMA = {"type": "array", "items": {"type": "object", "required": ["name", "inside", "look"], "properties": {
+    "name": {"type": "string"}, "inside": {"type": "boolean"}, "look": {"type": "string"}}}}
+CAST_SCHEMA = {"type": "array", "items": {"type": "object", "required": ["name", "look", "gender", "age", "accent"], "properties": {
+    "name": {"type": "string"}, "look": {"type": "string"}, "gender": {"type": "string", "enum": ["woman", "man"]},
+    "age": {"type": "string", "enum": ["child", "young", "adult", "older"]}, "accent": {"type": "string"}}}}
+PLACES_HOW = ("List every place the film uses, as few as the story needs. The inside and the outside of a building are two places. "
+              "For each give a short name, whether it is inside, and a one-line look that never changes: size, walls or surroundings, "
+              "windows, furniture and where it stands, materials and colours; no people, weather or time of day. ")
+WHO_HOW = ("For each scene give its place, by exact name, and who: the full name of every cast member on camera, including when the shot "
+           "only says \"the couple\" or \"they\". ")
 SCRIPT_SCHEMA = {
-    "type": "object", "required": ["title", "cast", "scenes"],
+    "type": "object", "required": ["title", "cast", "places", "scenes"],
     "properties": {
         "title": {"type": "string"},
-        "cast": {"type": "array", "items": {"type": "object", "required": ["name", "look", "gender", "age", "accent"], "properties": {
-            "name": {"type": "string"}, "look": {"type": "string"}, "gender": {"type": "string", "enum": ["woman", "man"]},
-            "age": {"type": "string", "enum": ["child", "young", "adult", "older"]}, "accent": {"type": "string"}}}},
-        "scenes": {"type": "array", "items": {"type": "object", "required": ["title", "shot", "lines"], "properties": {
-            "title": {"type": "string"}, "shot": {"type": "string"},
+        "cast": CAST_SCHEMA,
+        "places": PLACES_SCHEMA,
+        "scenes": {"type": "array", "items": {"type": "object", "required": ["title", "place", "who", "shot", "lines"], "properties": {
+            "title": {"type": "string"}, "place": {"type": "string"}, "who": {"type": "array", "items": {"type": "string"}}, "shot": {"type": "string"},
             "lines": {"type": "array", "items": {"type": "object", "required": ["who", "text"], "properties": {"who": {"type": "string"}, "text": {"type": "string"}}}},
         }}},
     },
 }
 
+BREAKDOWN_SCHEMA = {
+    "type": "object", "required": ["places", "people", "scenes"],
+    "properties": {"places": PLACES_SCHEMA, "people": CAST_SCHEMA, "scenes": {"type": "array", "items": {
+        "type": "object", "required": ["number", "place", "who"], "properties": {
+            "number": {"type": "integer"}, "place": {"type": "string"}, "who": {"type": "array", "items": {"type": "string"}}}}}},
+}
+
+def ask_json(role, schema, prompt, temperature=0.8):
+    system = f"{role} Answer with one JSON object and nothing else, matching this JSON schema: {json.dumps(schema)}"
+    text = fal_run("fal-ai/any-llm", {"model": LLM, "system_prompt": system, "prompt": prompt, "temperature": temperature})["output"]
+    return json.loads(text[text.index("{"):text.rindex("}") + 1])  # models sometimes wrap JSON in a code fence
+
+as_cast = lambda c: {"name": c["name"], "look": c.get("look", ""),
+                     "sound": {"gender": c.get("gender", ""), "age": c.get("age", ""), "accent": c.get("accent", ""), "notes": ""}}
+as_place = lambda p: {"name": p["name"], "inside": bool(p.get("inside")), "look": p.get("look", "")}
+
+def breakdown(scenes, cast):
+    """For a film written before places existed: its places, who is in each scene, and speakers missing from the cast."""
+    if FAKE:
+        return {"places": [{"name": "Church", "inside": True, "look": "small white wooden church, dark pews in two rows"}],
+                "people": [], "scenes": [{"place": "Church", "who": [c["name"] for c in cast]} for _ in scenes]}
+    out = ask_json("You are the continuity supervisor on a short film.", BREAKDOWN_SCHEMA,
+                   "Read this film's scenes in order. " + PLACES_HOW + WHO_HOW + "In people, describe only the characters who speak or play a part "
+                   "but are missing from the cast; leave it empty if nobody is. Use a name from the lines where there is one.\n\nCast: "
+                   + json.dumps(cast) + "\n\nScenes: " + json.dumps([{"number": i + 1, **s} for i, s in enumerate(scenes)]), 0.2)
+    by = {s.get("number"): s for s in out["scenes"]}
+    return {"places": [as_place(p) for p in out["places"][:12]], "people": [as_cast(c) for c in out["people"][:4]],
+            "scenes": [{"place": by.get(i + 1, {}).get("place", ""), "who": by.get(i + 1, {}).get("who", [])} for i in range(len(scenes))]}
+
 def write_script(idea, seconds, look, scene_len=10):
-    n = max(2, math.ceil(seconds / scene_len))    # H3 makes clips of up to 15 s
-    dur = max(3, min(15, round(seconds / n)))
+    n = max(2, math.ceil(seconds / scene_len))    # H3 makes clips of up to 15 s, Muse up to 30
+    dur = max(4, min(30, round(seconds / n)))
     if FAKE:
         time.sleep(float(os.environ.get("MOVIEGEN_FAKE_DELAY", "0")))
         out = {"title": idea[:40], "cast": [{"name": "Ada", "look": "woman in her thirties, short dark hair, green coat"}, {"name": "Marcus", "look": "man in his forties, grey beard, navy jacket"}],
-               "scenes": [{"title": f"Scene {i + 1}", "shot": idea, "lines": [{"who": "Ada", "text": "Test line."}]} for i in range(n)]}
+               "places": [{"name": "Lighthouse room", "inside": True, "look": "round white room, iron stairs"}],
+               "scenes": [{"title": f"Scene {i + 1}", "place": "Lighthouse room", "who": ["Ada"], "shot": idea, "lines": [{"who": "Ada", "text": "Test line."}]} for i in range(n)]}
     else:
         prompt = (f"Write a short film of exactly {n} scenes, each about {dur} seconds on screen. Idea: {idea}\n"
                   f"Visual look: {look}.\nFor each scene give a short title, a one-paragraph shot description a video model "
                   f"can render (subject, action, setting, camera, light; no dialogue in it), and up to {max(1, dur // 4)} short spoken "
                   f"lines that fit comfortably in {dur} seconds. When a scene has a line, its shot must show that character on camera, "
                   f"facing us and speaking it; a scene with nobody speaking has no lines. Two to four characters, each with a full name (first and last), and lines "
-                  f"that call them by that name. For each character "
+                  f"that call them by that name. Everyone who speaks is in the cast. For each character "
                   f"give a one-line look (age, build, face, hair, clothes) and repeat it word for word whenever they appear in a shot, "
                   f"and their voice: woman or man, child, young, adult or older, and an accent that suits the story. "
-                  f"Title the film in five words or fewer.")
-        system = ("You write short films for a video model. Answer with one JSON object and nothing else, matching this JSON schema: "
-                  + json.dumps(SCRIPT_SCHEMA))
-        text = fal_run("fal-ai/any-llm", {"model": LLM, "system_prompt": system, "prompt": prompt, "temperature": 0.8})["output"]
-        out = json.loads(text[text.index("{"):text.rindex("}") + 1])  # models sometimes wrap JSON in a code fence
-    cast = [{"name": c["name"], "look": c.get("look", ""),
-             "sound": {"gender": c.get("gender", ""), "age": c.get("age", ""), "accent": c.get("accent", ""), "notes": ""}} for c in out["cast"][:4]]
+                  + PLACES_HOW + WHO_HOW + "Each shot happens in that one place and names its characters. Never describe the inside and the "
+                  "outside of a building in the same shot. "
+                  + ("A scene this long needs two or three beats in its shot, in order. " if dur > 15 else "")
+                  + "Title the film in five words or fewer.")
+        out = ask_json("You write short films for a video model.", SCRIPT_SCHEMA, prompt)
+    cast = [as_cast(c) for c in out["cast"][:6]]
     scenes, t = [], 0
     for s in out["scenes"][:n]:
-        scenes.append({"id": uuid.uuid4().hex, "title": s["title"], "shot": s["shot"], "lines": s["lines"][:4], "start": t, "dur": dur})
+        scenes.append({"id": uuid.uuid4().hex, "title": s["title"], "shot": s["shot"], "place": s.get("place", ""),
+                       "who": s.get("who", []), "lines": s["lines"][:6], "start": t, "dur": dur})
         t += dur
-    return {"title": out["title"], "cast": cast, "scenes": scenes}
+    return {"title": out["title"], "cast": cast, "places": [as_place(p) for p in out.get("places", [])[:12]], "scenes": scenes}
 
 
 # ---------- stills and faces: Z-Image Turbo on fal.ai, about half a cent each ----------
 
-def with_looks(shot, cast):
-    """Put each named character's fixed look into the shot, so the video model draws the same person every time."""
-    looks = [f"{c['name']} is {c['look']}" for c in cast if c.get("look") and c["name"].lower() in shot.lower()]
-    return shot + (" " + ". ".join(looks) + "." if looks else "")
+TITLES = {"pastor", "father", "mother", "sister", "doctor", "nurse", "captain", "officer", "grandma", "grandpa", "uncle", "auntie", "chief"}
+
+def named(c, shot, cast):
+    """Is this character in the shot's words? Scripts say "Maya" as often as "Maya Thornfield"."""
+    if c["name"].lower() in shot.lower():
+        return True
+    others = {w for o in cast if o["name"] != c["name"] for w in o["name"].split()}
+    words = [w for w in c["name"].split() if len(w) > 2 and w not in others]
+    return any(re.search(rf"\b{re.escape(w)}\b", shot, re.I if w.lower() in TITLES else 0) for w in words)
+
+def present(shot, lines, cast, who=()):
+    """Everyone on camera: speakers first, then who the script lists, then anyone the shot names."""
+    names = [l["who"] for l in lines] + list(who) + [c["name"] for c in cast if named(c, shot, cast)]
+    by = {c["name"]: c for c in cast}
+    return [by[n] for n in dict.fromkeys(names) if n in by]
+
+def with_looks(shot, people):
+    """Put each character's fixed look into the shot, and say how many there are, so nobody is doubled or swapped."""
+    out = shot + "".join(f" {c['name']} is {c['look'].rstrip('.')}." for c in people if c.get("look"))
+    if len(people) > 1:
+        out += f" {' and '.join(c['name'] for c in people)} are {len(people)} different people; each appears exactly once."
+    return out
+
+def setting(place):
+    """The scene's place in fixed words, so a pew never ends up on the lawn."""
+    if not place:
+        return ""
+    where = ("This is indoors: the camera is inside the room, with its walls and ceiling around everyone." if place.get("inside")
+             else "This is outdoors.")
+    return f" The setting is {place['name']}: {place['look'].rstrip('.')}. {where}"
+
+def make_place(job, place, film_look):
+    if FAKE:
+        out = FILES / f"{uuid.uuid4().hex}.png"
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720", "-frames:v", "1", str(out)], check=True)
+        return out
+    return zimage(job, f"{film_look}. Cinematic wide film still of an empty place, no people.{setting(place)} Realistic, no text.", (1280, 720))
 
 # Portraits: Z-Image Turbo, wired as ComfyUI's own template (8 steps, CFG 1).
 def zimage(job, prompt, size, span=(0, 1)):
@@ -206,36 +280,39 @@ def make_portrait(job, name, look, film_look):
               f"Facing the camera, mouth closed, natural expression, realistic skin, shallow depth of field, soft film lighting.")
     return zimage(job, prompt, (1024, 1024))
 
-def faces_in(shot, lines, cast):
-    """The characters in this scene who have a face picture, speaker first, at most three."""
-    names = [l["who"] for l in lines] + [c["name"] for c in cast if c["name"].lower() in shot.lower()]
-    seen, out = set(), []
-    for n in names:
-        c = next((c for c in cast if c["name"] == n and c.get("face")), None)
-        if c and n not in seen:
-            seen.add(n); out.append(c)
-    return out[:3]
-
-def make_keyframe(job, shot, look, cast, speaker, span, lines=()):
-    """The scene as one still, drawn from the script. Characters with a face picture are drawn from it (Nano Banana,
-    4 cents), so they look the same in every scene; without one, Z-Image draws from the Look text (half a cent)."""
+def make_keyframe(job, shot, look, people, speaker, span, place=None):
+    """The scene as one still for H3 to animate. With pictures of the characters or the place it is drawn from them
+    (Nano Banana, 4 cents), so they look the same in every scene; without any, Z-Image draws from the words (half a cent)."""
     if FAKE:
         out = FILES / f"{uuid.uuid4().hex}.png"
         subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=1024x576", "-frames:v", "1", str(out)], check=True)
         return out
-    prompt = f"{look}. Cinematic film still, wide 16:9 frame. {with_looks(shot, cast)}"
+    prompt = f"{look}. Cinematic film still, wide 16:9 frame. {with_looks(shot, people)}{setting(place)}"
     if speaker:
         prompt += f" {speaker} is in the foreground facing the camera, face clearly visible, speaking."
     prompt += " Realistic, natural skin, film grain, no text."
-    faces = faces_in(shot, lines, cast)
-    if not faces:
+    refs = references(people, place, 3)
+    if not refs:
         return zimage(job, prompt, (1280, 720), span)
-    who = " ".join(f"Reference image {i + 1} is {c['name']}." for i, c in enumerate(faces))
-    prompt = (f"{who} Draw these exact people, keeping each one's face, skin tone, hair and build exactly as in their reference "
-              f"image, in this new scene. {prompt}")
-    r = fal_run("fal-ai/nano-banana/edit", {"prompt": prompt[:4000], "image_urls": [data_uri(c["face"], "image/png") for c in faces],
+    r = fal_run("fal-ai/nano-banana/edit", {"prompt": (guide(refs, "Reference image ") + " " + prompt)[:4000],
+                                            "image_urls": [data_uri(p, "image/png") for _, _, p in refs],
                                             "aspect_ratio": "16:9", "output_format": "png", "num_images": 1}, job, span, 20)
     return download(r["images"][0]["url"], ".png")
+
+def references(people, place, most):
+    """The pictures a scene is made from: (kind, name, file), faces first, then the place."""
+    refs = [("face", c["name"], c["face"]) for c in people if c.get("face")][:most]
+    return refs + ([("place", place["name"], place["picture"])] if place and place.get("picture") else [])
+
+def guide(refs, tag):
+    """Tells the model what each picture is for. tag is how it calls them: "Reference image 1" or "@Image1"."""
+    out = [f"{tag}{i + 1} is {name}." if kind == "face" else f"{tag}{i + 1} is the place, {name}." for i, (kind, name, _) in enumerate(refs)]
+    if any(k == "face" for k, _, _ in refs):
+        out.append("Keep each person's face, skin tone, hair and build exactly as in their picture.")
+    if any(k == "place" for k, _, _ in refs):
+        out.append("Keep the same room or surroundings, furniture, windows, materials and colours as in the place's picture, seen from the "
+                   "camera angle this scene asks for.")
+    return " ".join(out)
 
 def data_uri(path, mime):
     import base64
@@ -247,8 +324,16 @@ def fal_clip(job, key, prompt, seconds, engine, res):
             "prompt_expansion_mode": "disabled"}
     return download(fal_run(FAL_MODELS[engine], body, job, (0.2, 1), 20 + 8 * seconds)["video"]["url"], ".mp4")
 
+def muse_clip(job, prompt, seconds, refs):
+    """Meta's Muse Video 2 on fal.ai makes the scene straight from the pictures: no still in between."""
+    body = {"prompt": f"{guide(refs, '@Image')} {prompt}".strip()[:30000], "duration": max(4, round(seconds)), "resolution": "720p", "aspect_ratio": "16:9"}
+    if refs:
+        body["reference_image_urls"] = [data_uri(p, "image/png") for _, _, p in refs]
+    kind = "reference-to-video" if refs else "text-to-video"
+    return download(fal_run(f"{FAL_MODELS['muse']}/{kind}", body, job, (0, 1), 60 + 8 * seconds)["video"]["url"], ".mp4")
+
 def spoken(lines, cast):
-    """The script's lines as H3 should say them, each with the voice the character was cast with."""
+    """The script's lines as the video model should say them, each with the voice the character was cast with."""
     out = []
     for l in lines:
         c = next((c for c in cast if c["name"] == l["who"]), {})
@@ -261,19 +346,21 @@ def spoken(lines, cast):
         out.append(f'{l["who"]}{how} says: "{l["text"]}"')
     return " ".join(out)
 
-def make_clip(job, shot, look, seconds, cast=(), lines=(), engine="turbo", res="768P"):
-    """Every scene starts from a still of the script; H3 animates it and speaks the lines with the picture."""
-    speaker = lines[0]["who"] if lines else None
-    key = make_keyframe(job, shot, look, cast, speaker, (0, 0.2), lines)
-    job["keyframe"] = key
+def make_clip(job, shot, look, seconds, cast=(), lines=(), engine="turbo", res="768P", place=None, who=()):
+    people = present(shot, lines, cast, who)
     talk = f" {spoken(lines, cast)} They start speaking right away; lips move in sync with the words; natural room sound." if lines \
         else " Natural ambient sound, no speech."
+    prompt = f"{look}. {with_looks(shot, people)}{setting(place)}{talk}"
+    if engine == "muse" and not FAKE:
+        return muse_clip(job, prompt, seconds, references(people, place, 8))
+    key = make_keyframe(job, shot, look, people, lines[0]["who"] if lines else None, (0, 0.2), place)
+    job["keyframe"] = key
     if FAKE:
         out = FILES / f"{uuid.uuid4().hex}.mp4"
         subprocess.run(["ffmpeg", "-loglevel", "error", "-loop", "1", "-i", str(key), "-f", "lavfi", "-i", f"sine=duration={seconds}",
                         "-t", str(seconds), "-vf", "scale=640:360", "-pix_fmt", "yuv420p", "-shortest", str(out)], check=True)
         return out
-    return fal_clip(job, key, f"{look}. {with_looks(shot, cast)}{talk}", seconds, engine, res)
+    return fal_clip(job, key, prompt, seconds, engine, res)
 
 
 # ---------- the movie (ffmpeg) ----------
@@ -290,8 +377,13 @@ def has_audio(path):
     r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", str(path)], capture_output=True, text=True)
     return bool(r.stdout.strip())
 
+def height(path):
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=height", "-of", "csv=p=0", str(path)], capture_output=True, text=True)
+    return int(r.stdout.strip().strip(",") or 0)
+
 def build_movie(scenes):
     parts = []
+    w, h = (1920, 1080) if any(height(file_of(s["clipUrl"])) >= 1000 for s in scenes if s.get("clipUrl")) else (1280, 720)
     for s in scenes:
         clip, voice = file_of(s.get("clipUrl")), file_of(s.get("voiceUrl"))
         if clip and has_audio(clip):
@@ -301,7 +393,7 @@ def build_movie(scenes):
         part = FILES / f"part-{uuid.uuid4().hex}.mp4"
         audio = ["-i", str(voice)] if voice else ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
         subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(clip), *audio, "-map", "0:v", "-map", "1:a", "-af", "apad",
-                        "-vf", "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1",
+                        "-vf", f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1",
                         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "24", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-shortest", str(part)], check=True)
         parts.append(part)
     listing = FILES / f"list-{uuid.uuid4().hex}.txt"
@@ -400,8 +492,39 @@ def script(body: dict, request: Request):
     if not idea:
         raise HTTPException(400, "Describe the film first.")
     seconds = min(max(int(body.get("seconds", 30)), 10), 600)
-    scene_len = min(max(int(body.get("sceneSeconds", 10)), 5), 15)
+    scene_len = min(max(int(body.get("sceneSeconds", 10)), 5), 30)
     return run_now("script", lambda j: write_script(idea, seconds, str(body.get("look", ""))[:100], scene_len))
+
+def clean_place(p):
+    if not isinstance(p, dict) or not str(p.get("name", "")).strip():
+        return None
+    return {"name": str(p["name"])[:60], "inside": bool(p.get("inside")), "look": str(p.get("look", ""))[:400], "picture": own_file(p.get("picture"))}
+
+def own_file(u):
+    """A picture from this studio's own files, or nothing."""
+    try:
+        return file_of(u) if isinstance(u, str) and u.startswith("/files/") else None
+    except ValueError:
+        return None
+
+@app.post("/api/breakdown")
+def film_breakdown(body: dict, request: Request):
+    user(request)
+    scenes = [{"title": str(s.get("title", ""))[:100], "shot": str(s.get("shot", ""))[:1500],
+               "lines": [{"who": str(l.get("who", ""))[:60], "text": str(l.get("text", ""))[:300]} for l in s.get("lines", [])[:6]]}
+              for s in body.get("scenes", [])[:60] if isinstance(s, dict)]
+    if not scenes:
+        raise HTTPException(400, "Write the script first.")
+    cast = [{"name": str(c.get("name", ""))[:60], "look": str(c.get("look", ""))[:400]} for c in body.get("cast", [])[:8]]
+    return run_now("breakdown", lambda j: breakdown(scenes, cast))
+
+@app.post("/api/place")
+def place_picture(body: dict, request: Request):
+    user(request)
+    p = clean_place(body)
+    if not p or not p["look"].strip():
+        raise HTTPException(400, "Describe the place first.")
+    return {"id": submit("place", lambda j: make_place(j, p, str(body.get("filmLook", ""))[:100]))["id"]}
 
 @app.get("/api/voices")
 def list_voices(request: Request):
@@ -446,19 +569,15 @@ def films_delete(fid: str, request: Request):
 def clip(body: dict, request: Request):
     user(request)
     shot, look = str(body.get("shot", ""))[:1500], str(body.get("look", ""))[:100]
-    seconds = min(max(float(body.get("seconds", 5)), 1), 15)
     engine = body.get("engine") if body.get("engine") in FAL_MODELS else "turbo"
+    seconds = min(max(float(body.get("seconds", 5)), 1), MAX_SECONDS[engine])
     res = body.get("resolution") if body.get("resolution") in ("480P", "768P", "1080P") else "768P"
     sound = lambda d: {k: str(d.get(k, ""))[:60] for k in ("gender", "age", "accent", "notes")} if isinstance(d, dict) else {}
-    def face(u):  # the character's face picture, only from this studio's own files
-        try:
-            return file_of(u) if isinstance(u, str) and u.startswith("/files/") else None
-        except ValueError:
-            return None
     cast = [{"name": str(c.get("name", ""))[:60], "look": str(c.get("look", ""))[:400], "sound": sound(c.get("sound")),
-             "face": face(c.get("portrait"))} for c in body.get("cast", [])[:6]]
-    lines = [{"who": str(l.get("who", ""))[:60], "text": str(l.get("text", ""))[:300]} for l in body.get("lines", [])[:4] if isinstance(l, dict)]
-    job = submit("clip", lambda j: make_clip(j, shot, look, seconds, cast, lines, engine, res))
+             "face": own_file(c.get("portrait"))} for c in body.get("cast", [])[:10]]
+    lines = [{"who": str(l.get("who", ""))[:60], "text": str(l.get("text", ""))[:300]} for l in body.get("lines", [])[:6] if isinstance(l, dict)]
+    place, who = clean_place(body.get("place")), [str(n)[:60] for n in body.get("who") or []][:10]
+    job = submit("clip", lambda j: make_clip(j, shot, look, seconds, cast, lines, engine, res, place, who))
     return {"id": job["id"]}
 
 @app.post("/api/portrait")

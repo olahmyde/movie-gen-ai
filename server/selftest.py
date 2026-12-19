@@ -87,9 +87,31 @@ try:
         assert st["state"] == "done" and st["keyframe"].endswith(".png"), st
         sc["clipUrl"] = st["url"]
     assert 'Ada (Nigerian woman, warm voice) says: "Test line."' == app.spoken([{"who": "Ada", "text": "Test line."}], cast)
-    # faces: the speaker's face first, then anyone named in the shot; characters without a face are skipped
-    fc = [{"name": "Ada", "face": "a.png"}, {"name": "Bo", "face": "b.png"}, {"name": "Cy"}]
-    assert [c["name"] for c in app.faces_in("Bo waves at Cy.", [{"who": "Ada", "text": "hi"}], fc)] == ["Ada", "Bo"]
+    # who is on camera: speakers, then the script's list, then first names in the shot; pictures become references, place last
+    fc = [{"name": "Maya Thornfield", "look": "curly hair", "face": "m.png"}, {"name": "Eli Carrington", "look": "sandy hair", "face": "e.png"},
+          {"name": "Pastor Hollis Grant", "look": "black robe"}]
+    names = lambda *a: [c["name"] for c in app.present(*a)]
+    assert names("Maya holds a hymnal. Eli leans across.", [{"who": "Eli Carrington", "text": "hi"}], fc) == ["Eli Carrington", "Maya Thornfield"]
+    assert names("The pastor blesses the couple.", [], fc, ["Maya Thornfield", "Eli Carrington", "Nobody"]) == [c["name"] for c in fc]
+    assert names("They grant a wish to Mayan elites.", [], fc) == [], "parts of other words are not names"
+    nave = {"name": "Nave", "inside": True, "look": "white walls", "picture": "n.png"}
+    assert [r[1] for r in app.references(fc, nave, 8)] == ["Maya Thornfield", "Eli Carrington", "Nave"]
+    assert "@Image3 is the place, Nave." in app.guide(app.references(fc, nave, 8), "@Image")
+    assert "indoors" in app.setting(nave) and app.setting(None) == ""
+
+    # places: drawn once, sent with every scene; older films get theirs from a breakdown
+    assert film["places"][0]["name"] == film["scenes"][0]["place"] and film["scenes"][0]["who"] == ["Ada"], film
+    s, pj = req("/api/place", {**film["places"][0], "filmLook": "Night"})
+    assert s == 200 and req("/api/place", {"name": "Nave"})[0] == 400, pj
+    while (st := req(f"/api/clip/{pj['id']}")[1])["state"] not in ("done", "error"):
+        time.sleep(0.2)
+    assert st["state"] == "done", st
+    s, bd = req("/api/breakdown", {"scenes": [{"title": "A", "shot": "Ada waits.", "lines": []}], "cast": [{"name": "Ada"}]})
+    assert s == 200 and len(bd["scenes"]) == 1 and bd["scenes"][0]["place"] == bd["places"][0]["name"], bd
+    s, j = req("/api/clip", {"shot": "Ada waits.", "seconds": 30, "engine": "muse", "place": {**film["places"][0], "picture": st["url"]}, "who": ["Ada"], "cast": cast})
+    while (st := req(f"/api/clip/{j['id']}")[1])["state"] not in ("done", "error"):
+        time.sleep(0.3)
+    assert st["state"] == "done", st
 
     s, m = req("/api/movie", {"scenes": [{"clipUrl": x["clipUrl"]} for x in film["scenes"]]})
     assert s == 200, m
