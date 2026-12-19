@@ -128,6 +128,11 @@ try:
         got = app.own_words(idea, starts)
         assert len(got) == len(starts) and all(got) and "".join("".join(got).split()) == "".join(idea.split()), (starts, got)
     assert app.own_words("One. Two.", [1, 2, 3]) is None
+    kept = app.keep_references("Maya is image1. The old kitchen is image2. Maya speaks with the voice in audio1. audio2 is soft music throughout.", {
+        "cast": [{"name": "Maya Cole", "look": "guessed"}, {"name": "Eli Voss", "look": "tall"}], "places": [{"name": "Grandma's Kitchen", "look": "guessed"}, {"name": "Garden", "look": "green"}],
+        "scenes": [{"shot": "She waits.", "who": ["Maya Cole"], "lines": []}, {"shot": "He waits.", "who": ["Eli Voss"], "lines": []}]})
+    assert [x["look"] for x in kept["cast"] + kept["places"]] == ["exactly as in image1", "tall", "exactly as in image2", "green"], kept
+    assert ["audio1" in s["shot"] for s in kept["scenes"]] == [True, False] and all("audio2" in s["shot"] for s in kept["scenes"]), kept
     clear = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black@0:s=64x64,format=rgba", "-frames:v", "1", "-f", "image2", "-c:v", "png", "-"], capture_output=True, check=True).stdout
     s, see = req("/api/portrait/upload", body.replace(png, clear), f"multipart/form-data; boundary={b}")
     px = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(app.file_of(see["url"])), "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True).stdout

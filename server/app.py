@@ -228,6 +228,26 @@ def own_words(idea, starts):
         at.append(min(max(int(s or 0) - 1, at[-1] + 1), len(parts) - (n - i)))
     return ["".join(parts[a:b]).strip() for a, b in zip(at, at[1:] + [len(parts)])]
 
+def keep_references(idea, film):
+    """What the writer said about a reference holds in every scene, even where the script model forgot it."""
+    for said, picture in re.findall(r"([^.!?\n]{2,60}?)\s+is\s+(?:exactly\s+|shown in\s+|in\s+|from\s+)?@?(image ?\d{1,2})\b", idea, re.I):
+        look = f"exactly as in {picture.lower().replace(' ', '')}"
+        for c in film["cast"]:
+            if named(c, said, film["cast"]):
+                c["look"] = look
+        for p in film["places"]:
+            if any(len(w) > 3 and w.lower() in said.lower() for w in p["name"].split()):
+                p["look"] = look
+    for line in sentences(idea):  # a voice or music is for the whole film, not only the scene it was mentioned in
+        sounds = {called(m) for m in MENTION.finditer(line) if m[1].lower() == "audio"}
+        if not sounds or len(line) > 200 or not re.search(r"voice|speak|sound(s)? like|music|song|score|background|throughout", line, re.I):
+            continue
+        about = [c["name"] for c in film["cast"] if named(c, line, film["cast"])]
+        for s in film["scenes"]:
+            if (not about or set(about) & {*s["who"], *(l["who"] for l in s["lines"])}) and not sounds <= {called(m) for m in MENTION.finditer(s["shot"])}:
+                s["shot"] = f"{s['shot']} {line.strip()}"
+    return film
+
 def write_script(idea, seconds, look, scene_len=10, cast=(), images=()):
     n = max(1, math.ceil(seconds / scene_len))    # H3 makes clips of up to 15 s, Muse up to 30
     dur = max(4, min(30, round(seconds / n)))
@@ -277,7 +297,8 @@ def write_script(idea, seconds, look, scene_len=10, cast=(), images=()):
         scenes.append({"id": uuid.uuid4().hex, "title": s["title"], "shot": s["shot"], "place": s.get("place", ""),
                        "who": s.get("who", []), "lines": s["lines"][:12], "start": t, "dur": dur})
         t += dur
-    return {"title": out["title"], "cast": cast, "places": [as_place(p) for p in out.get("places", [])[:12]], "scenes": scenes}
+    film = {"title": out["title"], "cast": cast, "places": [as_place(p) for p in out.get("places", [])[:12]], "scenes": scenes}
+    return keep_references(idea, film) if images else film
 
 
 # ---------- stills and faces: Z-Image Turbo on fal.ai, about half a cent each ----------
