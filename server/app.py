@@ -256,11 +256,12 @@ def write_script(idea, seconds, look, scene_len=10, cast=(), images=()):
                   f"give a one-line look (age, build, face, hair, clothes) and repeat it word for word whenever they appear in a shot, "
                   f"and their voice: woman or man, child, young, adult or older, and an accent that suits the story. "
                   + (f"The film must use these characters, under exactly these names: {json.dumps(cast)}. Keep every look that is given. " if cast else "")
+                  + PLACES_HOW + WHO_HOW
                   + (f"The writer attached pictures or sounds, called {', '.join(images)}. You can't see or hear them, so never guess what they are. "
-                     "Wherever the writer uses one of those names, keep it in the shot exactly as written, every time. When the writer says a picture is "
-                     "a character (as in \"Maya is image1\") or a place, that one's look starts with the words \"exactly as in image1\" (with the right number), followed only by what "
-                     "the writer adds. " if images else "")
-                  + PLACES_HOW + WHO_HOW + "Each shot happens in that one place and names its characters. Never describe the inside and the "
+                     "Wherever the writer uses one of those names, keep it in the shot exactly as written, every time. One exception to the rules about looks: "
+                     "when the writer says a picture is a character (\"Maya is image1\") or a place (\"the kitchen is image2\"), that one's look is exactly "
+                     "the words \"exactly as in image1\", with the right number, and nothing else, because the picture already shows it. " if images else "")
+                  + "Each shot happens in that one place and names its characters. Never describe the inside and the "
                   "outside of a building in the same shot. "
                   + ("A scene this long needs two or three beats in its shot, in order. " if dur > 15 else "")
                   + "Title the film in five words or fewer.")
