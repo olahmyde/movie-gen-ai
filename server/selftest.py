@@ -155,10 +155,10 @@ try:
     script = "Warm light throughout.\nScene 1: The church\nMaya waits. In scene 2 she leaves.\nSCENE 2 - INT. BUS\nShe rides home.\nNo subtitles."
     parts = app.sentences(script)
     assert app.marked(parts) == [1, 4], parts
-    assert app.own_words(script, [None, None], [8], app.marked(parts)) == ["Warm light throughout.\nThe church\nMaya waits. In scene 2 she leaves.\nNo subtitles.",
-                                                                       "Warm light throughout.\nINT. BUS\nShe rides home.\nNo subtitles."], app.own_words(script, [None, None], [8], app.marked(parts))
-    assert app.own_words("A runs. B sits. No subtitles.", [1, 2], [3]) == ["A runs. No subtitles.", "B sits. No subtitles."]
-    assert app.own_words("A runs. No subtitles.", [1, 2], [2]) == ["A runs.", "No subtitles."], "a rule is never all a scene has"
+    assert app.own_words(script, [None, None], ["[8] No subtitles"], app.marked(parts)) == ["Warm light throughout.\nThe church\nMaya waits. In scene 2 she leaves.\nNo subtitles.",
+                                                                       "Warm light throughout.\nINT. BUS\nShe rides home.\nNo subtitles."], app.own_words(script, [None, None], ["[8] No subtitles"], app.marked(parts))
+    assert app.own_words("A runs. B sits. No subtitles.", [1, 2], ["No subtitles.", "Made up."]) == ["A runs. No subtitles.", "B sits. No subtitles."]
+    assert app.own_words("A runs. No subtitles.", [1, 2], ["No subtitles."]) == ["A runs.", "No subtitles."], "a rule is never all a scene has"
     for text in ("Scene 1 only.\nThen more.", "Scene 1 and scene 2 are in church.\nScene 2 is dark.", "Part of it.\nPart 3 a\nScene 5\nScene 9"):
         assert app.marked(app.sentences(text)) == [], text
     mine2 = answer(req("/api/script", {"idea": script, "seconds": 30, "sceneSeconds": 15, "own": True})[1]["id"])

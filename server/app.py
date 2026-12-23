@@ -195,7 +195,7 @@ SCRIPT_SCHEMA = {
     "type": "object", "required": ["title", "cast", "places", "scenes"],
     "properties": {
         "title": {"type": "string"},
-        "everywhere": {"type": "array", "items": {"type": "integer"}},
+        "everywhere": {"type": "array", "items": {"type": "string"}},
         "cast": CAST_SCHEMA,
         "places": PLACES_SCHEMA,
         "scenes": {"type": "array", "items": {"type": "object", "required": ["number", "title", "place", "who", "shot", "lines"], "properties": {
@@ -270,7 +270,9 @@ def own_words(idea, starts, everywhere=(), marks=()):
         for i, s in enumerate(starts[1:], 1):  # always forward, with at least one sentence left for each scene after it
             at.append(min(max(int(s or 0) - 1, at[-1] + 1), len(parts) - (n - i)))
     spans = [range(a, b) for a, b in zip(at, at[1:] + [len(parts)])]
-    more = rules | {i - 1 for i in everywhere if isinstance(i, int) and 0 < i <= len(parts)}
+    plain = lambda t: " ".join(re.findall(r"\w+", str(t).lower()))
+    said = {plain(p) for e in everywhere for p in sentences(re.sub(r"\[\d+\]\s*", "", str(e)))} - {""}  # quoted, not numbered: the script model miscounts
+    more = rules | {i for i, p in enumerate(parts) if plain(p) in said}
     if all(any(i not in more and parts[i].strip() for i in span) for span in spans):  # unless that would leave a scene with nothing of its own
         rules = more
     return ["".join(parts[i] for i in sorted(rules | set(span))).strip() for span in spans]
@@ -323,8 +325,9 @@ def write_script(idea, seconds, look, scene_len=10, cast=(), images=(), own=Fals
                   + ("The idea is numbered by sentence. It is filmed in the writer's own words, so for each scene give first: the number of the sentence "
                      "where that scene starts, in order, " + (f"exactly these, because the writer marked them: {', '.join(str(m + 1) for m in marks)}. " if marks else
                      "scene 1 at 1, shared out so each scene has about the same to show, never splitting one action or one exchange of dialogue. ")
-                     + "In everywhere, list the numbers of the sentences that hold for the whole film rather than for one moment: rules (\"No subtitles\"), style, "
-                     "camera or sound instructions, and descriptions of what never changes. Never list action or dialogue there. Keep shot to one short sentence. " if verbatim else
+                     + "In everywhere, copy word for word, without their numbers, the sentences that hold for the whole film rather than for one moment: rules (\"No subtitles\"), "
+                     "the overall style, camera, light or sound, who the characters are and where it all happens. Never put there anything someone does, "
+                     "says or that happens at one point in the story; when in doubt, leave it out. Keep shot to one short sentence. " if verbatim else
                      "The idea is detailed: the writer has already decided what happens. Keep all of it, in the writer's own order and words: every action, "
                      "object, gesture, camera move, light and sound goes into the shots, which may be as long as that needs. Put their dialogue in "
                      "lines, word for word. Do not shorten, summarise or replace anything; only divide it between the scenes"
