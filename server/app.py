@@ -199,7 +199,7 @@ SCRIPT_SCHEMA = {
         "cast": CAST_SCHEMA,
         "places": PLACES_SCHEMA,
         "scenes": {"type": "array", "items": {"type": "object", "required": ["number", "title", "place", "who", "shot", "lines"], "properties": {
-            "number": {"type": "integer"}, "first": {"type": "integer"}, "title": {"type": "string"}, "place": {"type": "string"}, "who": {"type": "array", "items": {"type": "string"}}, "shot": {"type": "string"},
+            "number": {"type": "integer"}, "first": {"type": "string"}, "title": {"type": "string"}, "place": {"type": "string"}, "who": {"type": "array", "items": {"type": "string"}}, "shot": {"type": "string"},
             "lines": {"type": "array", "items": {"type": "object", "required": ["who", "text"], "properties": {"who": {"type": "string"}, "text": {"type": "string"}}}},
         }}},
     },
@@ -255,6 +255,17 @@ def marked(parts):
             return [i for i, _ in found]
     return []
 
+plain = lambda t: " ".join(re.findall(r"\w+", str(t).lower()))
+
+def begins(parts, quotes):
+    """The number of the sentence each scene starts with, from its first words; None where they aren't in the text. Quoted, because the script model miscounts."""
+    out, at = [], 0
+    for q in map(plain, quotes):
+        hit = next((i for i in range(at, len(parts)) if q and (p := plain(parts[i])) and (p.startswith(q) or q.startswith(p + " "))), None)
+        out.append(None if hit is None else hit + 1)
+        at = at if hit is None else hit + 1
+    return out
+
 def own_words(idea, starts, everywhere=(), marks=()):
     """Cuts the idea into scenes where the script (or the writer's own marks) says each one starts. Nothing is lost: every sentence is in
     exactly one scene, except those said for the whole film ("no subtitles"), which every scene gets."""
@@ -268,10 +279,10 @@ def own_words(idea, starts, everywhere=(), marks=()):
     else:
         at, rules = [0], set()
         for i, s in enumerate(starts[1:], 1):  # always forward, with at least one sentence left for each scene after it
-            at.append(min(max(int(s or 0) - 1, at[-1] + 1), len(parts) - (n - i)))
+            guess = at[-1] + (len(parts) - at[-1]) // (n - i + 1)  # an even share, when we don't know
+            at.append(min(max(int(s) - 1 if s else guess, at[-1] + 1), len(parts) - (n - i)))
     spans = [range(a, b) for a, b in zip(at, at[1:] + [len(parts)])]
-    plain = lambda t: " ".join(re.findall(r"\w+", str(t).lower()))
-    said = {plain(p) for e in everywhere for p in sentences(re.sub(r"\[\d+\]\s*", "", str(e)))} - {""}  # quoted, not numbered: the script model miscounts
+    said = {plain(p) for e in everywhere for p in sentences(str(e))} - {""}
     more = rules | {i for i, p in enumerate(parts) if plain(p) in said}
     if all(any(i not in more and parts[i].strip() for i in span) for span in spans):  # unless that would leave a scene with nothing of its own
         rules = more
@@ -319,13 +330,14 @@ def write_script(idea, seconds, look, scene_len=10, cast=(), images=(), own=Fals
         detailed = own or len(idea) > 300
         # A long description is filmed in the writer's own words; asked to copy it, the script model cuts it to a fifth
         verbatim = own or len(idea) / n >= 500
-        told = "\n".join(f"[{i + 1}] {p.strip()}" for i, p in enumerate(parts)) if verbatim else idea
+        told = "\n".join(p.strip() for p in parts if p.strip()) if verbatim else idea
         prompt = (f"Write a short film of exactly {n} scene{'s' if n > 1 else ''}, each about {dur} seconds on screen. Number them 1 to {n} and write all {n}.\n"
                   f"Idea:\n<<<\n{told}\n>>>\n"
-                  + ("The idea is numbered by sentence. It is filmed in the writer's own words, so for each scene give first: the number of the sentence "
-                     "where that scene starts, in order, " + (f"exactly these, because the writer marked them: {', '.join(str(m + 1) for m in marks)}. " if marks else
-                     "scene 1 at 1, shared out so each scene has about the same to show, never splitting one action or one exchange of dialogue. ")
-                     + "In everywhere, copy word for word, without their numbers, the sentences that hold for the whole film rather than for one moment: rules (\"No subtitles\"), "
+                  + ("The idea is one sentence a line. It is filmed in the writer's own words, so for each scene give first: the line that scene starts with, "
+                     "copied word for word, in order, " + (f"exactly these, because the writer marked them: {json.dumps([parts[m].strip() for m in marks])}. " if marks else
+                     "scene 1 with the first line, shared out evenly: every scene gets about the same amount of action, and cuts fall where a new beat begins, "
+                     "never inside one action or one exchange of dialogue. ")
+                     + "In everywhere, copy word for word the lines that hold for the whole film rather than for one moment: rules (\"No subtitles\"), "
                      "the overall style, camera, light or sound, who the characters are and where it all happens. Never put there anything someone does, "
                      "says or that happens at one point in the story; when in doubt, leave it out. Keep shot to one short sentence. " if verbatim else
                      "The idea is detailed: the writer has already decided what happens. Keep all of it, in the writer's own order and words: every action, "
@@ -351,7 +363,7 @@ def write_script(idea, seconds, look, scene_len=10, cast=(), images=(), own=Fals
         out = ask_json("You write short films for a video model.", SCRIPT_SCHEMA, prompt)
         while len(out["scenes"]) < len(marks):  # a scene the script model forgot is still filmed
             out["scenes"].append({"title": f"Scene {len(out['scenes']) + 1}", "lines": []})
-        shots = own_words(idea, [s.get("first") for s in out["scenes"][:n]], out.get("everywhere") or (), marks) if verbatim else None
+        shots = own_words(idea, begins(parts, [s.get("first") for s in out["scenes"][:n]]), out.get("everywhere") or (), marks) if verbatim else None
         for s, shot in zip(out["scenes"], shots or []):
             s["shot"] = shot
             if QUOTED.search(shot):  # what they say is already in the writer's words

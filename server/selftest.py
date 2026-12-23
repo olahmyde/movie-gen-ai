@@ -151,12 +151,14 @@ try:
         got = app.own_words(idea, starts)
         assert len(got) == len(starts) and all(got) and "".join("".join(got).split()) == "".join(idea.split()), (starts, got)
     assert app.own_words("One. Two.", [1, 2, 3]) is None
+    assert app.begins(["A runs. ", "“Go,” he says. ", "A runs. ", "End."], ["A runs.", "Go, he says", "a runs", "Made up"]) == [1, 2, 3, None]
+    assert app.own_words("A. B. C. D. E. F. G. H.", [1, None, None, None]) == ["A. B.", "C. D.", "E. F.", "G. H."], "an unknown cut is an even one"
     # their own script: they mark the cuts, and what holds for the whole film is in every scene
     script = "Warm light throughout.\nScene 1: The church\nMaya waits. In scene 2 she leaves.\nSCENE 2 - INT. BUS\nShe rides home.\nNo subtitles."
     parts = app.sentences(script)
     assert app.marked(parts) == [1, 4], parts
-    assert app.own_words(script, [None, None], ["[8] No subtitles"], app.marked(parts)) == ["Warm light throughout.\nThe church\nMaya waits. In scene 2 she leaves.\nNo subtitles.",
-                                                                       "Warm light throughout.\nINT. BUS\nShe rides home.\nNo subtitles."], app.own_words(script, [None, None], ["[8] No subtitles"], app.marked(parts))
+    assert app.own_words(script, [None, None], ["No subtitles"], app.marked(parts)) == ["Warm light throughout.\nThe church\nMaya waits. In scene 2 she leaves.\nNo subtitles.",
+                                                                       "Warm light throughout.\nINT. BUS\nShe rides home.\nNo subtitles."], app.own_words(script, [None, None], ["No subtitles"], app.marked(parts))
     assert app.own_words("A runs. B sits. No subtitles.", [1, 2], ["No subtitles.", "Made up."]) == ["A runs. No subtitles.", "B sits. No subtitles."]
     assert app.own_words("A runs. No subtitles.", [1, 2], ["No subtitles."]) == ["A runs.", "No subtitles."], "a rule is never all a scene has"
     for text in ("Scene 1 only.\nThen more.", "Scene 1 and scene 2 are in church.\nScene 2 is dark.", "Part of it.\nPart 3 a\nScene 5\nScene 9"):
