@@ -164,13 +164,19 @@ function renderStarts() {
 }
 
 // What the home page is collecting; it becomes a film when the script is asked for
+const OWN_HINT = "Paste your whole script here: what happens, who says what, the light, the camera.";
+const scriptLabel = (f) => (!f.own ? "Write the script" : planned(f).length > 1 ? "Split into clips" : "Use my script");
 let draft = blankFilm();
 function readHome() {
   [draft.length, draft.sceneLen] = $("#home-length").value.split("/").map(Number);
-  draft.engine = $("#home-engine").value; hintPics($('[data-pics="home-idea"]'));
+  draft.engine = $("#home-engine").value; draft.own = !!radio("home-own"); hintPics($('[data-pics="home-idea"]'));
+  $("#home-idea").placeholder = draft.own ? `${OWN_HINT} To choose the cuts yourself, start each one on a new line with Scene 1, Scene 2.` : $("#home-idea").dataset.idea;
+  $("#home-go").textContent = scriptLabel(draft);
   $("#home-cost").textContent = `Then about ${money(costOf(planned(draft), draft))} to film it, once you like the script`;
 }
+$("#home-idea").dataset.idea = $("#home-idea").placeholder; $("#idea").dataset.idea = $("#idea").placeholder;
 ["#home-length", "#home-engine"].forEach((id) => $(id).addEventListener("change", readHome));
+$$('input[name="home-own"]').forEach((r) => r.addEventListener("change", readHome));
 $("#home-idea").addEventListener("input", renderStarts);
 $("#home-form").addEventListener("submit", (e) => {
   e.preventDefault();
@@ -259,12 +265,7 @@ function paintPics(box) {
     const [use, x] = li.children;
     use.title = im.file || "";
     use.setAttribute("aria-label", `Put ${im.name} in the prompt`); x.setAttribute("aria-label", `Remove ${im.name}`);
-    use.addEventListener("click", () => {
-      const before = area.value.slice(0, area.selectionStart), after = area.value.slice(area.selectionEnd);
-      area.setRangeText(`${before && !/\s$/.test(before) ? " " : ""}${im.name}${/^[\s.,;:!?]/.test(after) ? "" : " "}`, area.selectionStart, area.selectionEnd, "end");
-      area.focus();
-      area.dispatchEvent(new Event("input")); area.dispatchEvent(new Event("change"));
-    });
+    use.addEventListener("click", () => putName(area, im.name));
     x.addEventListener("click", () => {
       f.images = f.images.filter((o) => o !== im);
       if (f !== draft) save();
@@ -274,11 +275,17 @@ function paintPics(box) {
   });
   if (uploading) row.append(Object.assign(document.createElement("li"), { className: "pic pic--wait shimmer" }));
   const li = document.createElement("li"), full = list.length >= MOST_REFS;
-  li.innerHTML = `<label class="pics__add"><input type="file" accept="image/*,audio/*" multiple class="visually-hidden"><svg class="i" aria-hidden="true"><use href="#i-image"/></svg><span>${full ? "All added" : "Add images or audio"}<span class="pics__count num">${list.length} of ${MOST_REFS} references</span></span></label>`;
+  li.innerHTML = `<label class="pics__add"><input type="file" accept="image/*,.heic,.heif,audio/*" multiple class="visually-hidden"><svg class="i" aria-hidden="true"><use href="#i-image"/></svg><span>${full ? "All added" : "Add or paste images, audio"}<span class="pics__count num">${list.length} of ${MOST_REFS} references</span></span></label>`;
   $("input", li).disabled = full;
   $("input", li).addEventListener("change", (e) => addPics(f, [...e.target.files]));
   row.append(li);
   hintPics(box);
+}
+function putName(area, name) {
+  const before = area.value.slice(0, area.selectionStart), after = area.value.slice(area.selectionEnd);
+  area.setRangeText(`${before && !/\s$/.test(before) ? " " : ""}${name}${/^[\s.,;:!?]/.test(after) ? "" : " "}`, area.selectionStart, area.selectionEnd, "end");
+  area.focus();
+  area.dispatchEvent(new Event("input")); area.dispatchEvent(new Event("change"));
 }
 function hintPics(box) {
   const f = picsFilm(box.dataset.pics), hint = $(".pics__hint", box);
@@ -293,11 +300,12 @@ function hintPics(box) {
     : idle.length ? `Say what ${idle[0].name} is in the prompt, like “${idle[0].name.startsWith("audio") ? `Maya speaks with the voice in ${idle[0].name}` : `Maya is ${idle[0].name}`}”. Click it to put its name in.${idle.some((i) => i.name.startsWith("audio")) ? " Only use a voice you have permission for." : ""}` : "";
   hint.hidden = !hint.textContent;
 }
-async function addPics(f, files) {
-  files = files.filter((x) => /^(image|audio)\//.test(x.type));
+const isPhoto = (x) => /^image\//.test(x.type) || /\.hei[cf]$/i.test(x.name); // Windows doesn't know what an iPhone photo is
+async function addPics(f, files, area) { // area: a pasted picture's name goes in the text too, where the cursor is
+  files = files.filter((x) => isPhoto(x) || /^audio\//.test(x.type));
   f.images ||= [];
   for (const file of files) {
-    const kind = file.type.slice(0, 5), have = new Set(f.images.map((i) => i.name));
+    const kind = isPhoto(file) ? "image" : "audio", have = new Set(f.images.map((i) => i.name));
     if (f.images.length >= MOST_REFS) { toast(`A film can have ${MOST_REFS} references.`); break; }
     if (kind === "audio" && f.images.filter((i) => i.name.startsWith("audio")).length >= MOST_SOUNDS) { toast(`Muse takes ${MOST_SOUNDS} audio references at most.`); continue; }
     uploading++; renderPics();
@@ -308,6 +316,7 @@ async function addPics(f, files) {
       f.images.push({ name: `${kind}${n}`, url, file: file.name });
       f.images.sort((a, b) => b.name.slice(0, 5).localeCompare(a.name.slice(0, 5)) || a.name.localeCompare(b.name, "en", { numeric: true })); // images, then audio
       if (f === film()) save();
+      if (area && picsFilm(area.id) === f) putName(area, `${kind}${n}`);
     } catch (err) { toast(`${file.name} didn't upload: ${err.message}`); }
     uploading--; renderPics();
   }
@@ -315,9 +324,21 @@ async function addPics(f, files) {
 $$("[data-pics]").forEach((box) => {
   const area = $(`#${box.dataset.pics}`), drop = area.closest(".composer, .prompt, .field");
   area.addEventListener("input", () => hintPics(box));
-  area.addEventListener("paste", (e) => { if (e.clipboardData.files.length) { e.preventDefault(); addPics(picsFilm(box.dataset.pics), [...e.clipboardData.files]); } });
   drop.addEventListener("dragover", (e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); });
   drop.addEventListener("drop", (e) => { if (e.dataTransfer.files.length) { e.preventDefault(); addPics(picsFilm(box.dataset.pics), [...e.dataTransfer.files]); } });
+});
+// Paste a picture anywhere: it goes to the character, location or prompt you have open
+document.addEventListener("paste", (e) => {
+  const files = [...e.clipboardData.files], text = e.clipboardData.getData("text/plain").trim();
+  if (!files.length || (text && !files.some((x) => text.includes(x.name)))) return; // text copied from Word brings a picture of itself along
+  const open = $("dialog[open]")?.id, photo = files.find(isPhoto);
+  if (open && !["char-dialog", "place-dialog", "shot-dialog"].includes(open)) return;
+  e.preventDefault();
+  if (open === "char-dialog") return usePhoto(photo);
+  if (open === "place-dialog") return photo && setPlacePicture(placeOpen, () => api.uploadPortrait(photo), "That photo didn't upload");
+  const key = open ? "sd-shot" : $("#library").hidden ? "idea" : "home-idea";
+  if (key === "idea") showTab("script");
+  addPics(picsFilm(key), files, $(`#${key}`));
 });
 // "Maya is image1": that picture is Maya's face, so none is drawn for her. The same for places.
 const pictured = (look) => { const m = /\bas in image ?(\d{1,2})\b/i.exec(look || ""); return m ? `image${m[1]}` : ""; };
@@ -367,7 +388,7 @@ $("#pane-script").addEventListener("submit", async (e) => {
   e.preventDefault();
   const cur = film(), idea = $("#idea").value.trim();
   if (!idea) return;
-  if (cur.scenes.length && !confirm("Rewrite the script? The scenes and clips of this film are replaced. Characters you added stay.")) return;
+  if (cur.scenes.length && !confirm(`${cur.own ? "Split your script again" : "Rewrite the script"}? The scenes and clips of this film are replaced. Characters you added stay.`)) return;
   stopPlayback();
   writing = true;
   const { length = 30, sceneLen = 10 } = cur, look = $("#look").value, mine = cur.cast.filter((c) => c.mine);
@@ -376,15 +397,15 @@ $("#pane-script").addEventListener("submit", async (e) => {
   const list = $("#shots");
   list.setAttribute("aria-busy", "true");
   list.innerHTML = Array.from({ length: Math.max(1, Math.ceil(length / sceneLen)) }, () => `<li class="shot shot--ghost"><span class="frame shimmer"></span><span class="ghostline shimmer"></span><span class="ghostline ghostline--short shimmer"></span></li>`).join("");
-  $("#board-meta").textContent = "Writing the scenes, shots and lines";
+  $("#board-meta").textContent = cur.own ? "Splitting your script into clips" : "Writing the scenes, shots and lines";
   renderGo();
   try {
-    const s = await api.writeScript({ idea, seconds: length, sceneSeconds: sceneLen, look, images: (cur.images || []).map((i) => i.name), cast: mine.map(({ name, look }) => ({ name, look })) });
+    const s = await api.writeScript({ idea, seconds: length, sceneSeconds: sceneLen, own: !!cur.own, look, images: (cur.images || []).map((i) => i.name), cast: mine.map((c) => ({ name: c.name, look: c.photo && c.portrait ? "exactly as in their picture" : c.look })) });
     const kept = cur.title !== "Untitled film" && cur.title !== "New film" ? cur.title : null; // a film you named keeps your name
     const written = new Map(s.cast.map((c) => [c.name, c]));
     mine.forEach((c) => { // your characters keep their face, look and voice; the script fills what you left empty
       const w = written.get(c.name);
-      written.set(c.name, { ...c, look: c.look || w?.look || "", sound: Object.values(c.sound || {}).some(Boolean) ? c.sound : w?.sound || {} });
+      written.set(c.name, { ...c, look: c.look || (c.photo && c.portrait ? "" : w?.look || ""), sound: Object.values(c.sound || {}).some(Boolean) ? c.sound : w?.sound || {} });
     });
     Object.assign(cur, { idea, look, movie: null, ...s, cast: [...written.values()], scenes: s.scenes.map((x) => ({ ...x, clip: "none" })) });
     if (kept) cur.title = kept;
@@ -428,10 +449,10 @@ $("#refs-open").addEventListener("click", () => showTab("cast", true));
 let writing = false, batchRunning = false, batchStop = false;
 function nextStep(f) {
   const todo = f.scenes.filter((s) => s.clip !== "done" && s.clip !== "busy");
-  if (writing) return { label: "Writing the script", busy: true };
+  if (writing) return { label: f.own ? "Splitting your script" : "Writing the script", busy: true };
   if (building) return { label: "Joining the clips", busy: true };
   if (batchRunning) return { label: batchStop ? "Stopping after this scene" : "Stop after this scene", tone: "stop", off: batchStop, run: () => { batchStop = true; renderGo(); } };
-  if (!f.scenes.length) return { label: "Write the script", cost: "under 1¢", run: () => $("#pane-script").requestSubmit() };
+  if (!f.scenes.length) return { label: scriptLabel(f), cost: "under 1¢", run: () => $("#pane-script").requestSubmit() };
   if (todo.length) return { label: todo.length === 1 ? (f.scenes.length === 1 ? "Make the scene" : "Make the last scene") : `Make ${todo.length} scenes`, cost: money(costOf(todo, f)), run: () => makeAll(todo) };
   if (f.scenes.some((s) => s.clip === "busy")) return { label: "Making the scene", busy: true };
   const again = f.scenes.filter((s) => s.changed);
@@ -443,6 +464,7 @@ function renderGo() {
   $("#go-label").textContent = n.label; $("#go-cost").textContent = n.cost || "";
   b.dataset.tone = n.tone || ""; b.disabled = !!(n.busy || n.off);
   if (n.busy) b.setAttribute("aria-busy", "true"); else b.removeAttribute("aria-busy");
+  $("#rewrite-btn").textContent = film().own ? "Split my script again" : "Rewrite the script";
   $("#rewrite-btn").hidden = !film().scenes.length || writing || batchRunning;
   $("#offer").hidden = !museOnSale() || filmEngine() === "muse";
 }
@@ -462,6 +484,9 @@ function paintSettings() {
   $("#model-note").textContent = MODEL[e].note;
   if ($("#model-pic").getAttribute("src") !== MODEL[e].pic) $("#model-pic").src = MODEL[e].pic;
   setRadio("engine", e);
+  setRadio("own", f.own ? "own" : ""); $("#own-hint").hidden = !f.own;
+  $("#idea-label").textContent = f.own ? "Your script" : "Prompt";
+  $("#idea").placeholder = f.own ? OWN_HINT : $("#idea").dataset.idea;
   $("#length").value = String(f.length || 30);
   $("#scenelen").value = String(f.sceneLen || 10);
   $('#scenelen option[value="30"]').disabled = e !== "muse";
@@ -490,6 +515,7 @@ $$('input[name="engine"]').forEach((r) => r.addEventListener("change", () => set
 $$('input[name="engine"]').forEach((r) => r.addEventListener("click", (e) => { if (e.detail) $("#model-menu").hidePopover(); }));
 const setting = (id, key, read = (v) => v) => $(id).addEventListener("change", (e) => { film()[key] = read(e.target.value); save(); paintSettings(); renderBoard(); });
 setting("#length", "length", Number); setting("#scenelen", "sceneLen", Number); setting("#res", "res"); setting("#look", "look");
+$$('input[name="own"]').forEach((r) => r.addEventListener("change", () => { film().own = !!r.value; save(); paintSettings(); }));
 $$("[data-close]").forEach((b) => b.addEventListener("click", () => b.closest("dialog").close()));
 $("#how-copy").append($("#empty .how").cloneNode(true));
 $("#how-open").addEventListener("click", () => $("#how-dialog").showModal());
@@ -557,7 +583,16 @@ function paintFace(c) {
   $(".frame__label", frame).textContent = c?.portrait ? "" : "No face yet";
   if (c?.portrait) frame.prepend(Object.assign(document.createElement("img"), { src: c.portrait, alt: `${c.name}'s face` }));
   $("#face-make").textContent = c?.portrait ? "Try another face" : "Generate face";
+  // A photo already shows the face, build and age, so only the voice is left to choose
+  const photo = !!c?.photo, hint = $("#face-hint");
+  setRadio("c-photo", photo ? "photo" : "");
+  $("#face-make").hidden = $("#look-field").hidden = $("#age-field").hidden = photo;
+  $("#face-pick").hidden = !photo; $("#face-pick span").textContent = c?.portrait ? "Choose another photo" : "Choose a photo";
+  hint.dataset.tone = "";
+  hint.textContent = photo ? "Every scene uses this photo. Pick a clear one of one face, looking at the camera. You can also paste it here. The voice can wait until later."
+    : "Every scene draws this character from this picture, so they look the same throughout.";
 }
+$$('input[name="c-photo"]').forEach((r) => r.addEventListener("change", () => { const c = castMember(); if (c) { c.photo = !!r.value; save(); paintFace(c); } }));
 function loadCastFilters() {
   const c = castMember();
   paintFace(c);
@@ -572,7 +607,7 @@ const setRadio = (name, value) => $$(`input[name="${name}"]`).forEach((r) => (r.
 const radio = (name) => $(`input[name="${name}"]:checked`)?.value ?? "";
 $("#cast-look").addEventListener("change", (e) => { const c = castMember(); if (c) { c.look = e.target.value.trim(); save(); } });
 
-function setFace(c, url) { c.portrait = url; markClipsStale(c.name); save(); paintFace(c); renderCast(); }
+function setFace(c, url) { c.portrait = url; markClipsStale(c.name); save(); if (castMember() === c) paintFace(c); renderCast(); }
 $("#face-make").addEventListener("click", async (e) => {
   const c = castMember();
   if (!c) return;
@@ -588,16 +623,16 @@ $("#face-make").addEventListener("click", async (e) => {
   frame.classList.remove("shimmer");
   done(); paintFace(c);
 });
-$("#face-upload").addEventListener("change", async (e) => {
-  const c = castMember(), file = e.target.files[0];
-  e.target.value = "";
+$("#face-upload").addEventListener("change", (e) => { const file = e.target.files[0]; e.target.value = ""; usePhoto(file); });
+async function usePhoto(file) {
+  const c = castMember();
   if (!c || !file) return;
   const frame = $("#face-frame");
   frame.classList.add("shimmer");
-  try { setFace(c, await api.uploadPortrait(file)); }
-  catch (err) { toast(`That photo didn't upload: ${err.message}`); }
+  try { const url = await api.uploadPortrait(file); c.photo = true; setFace(c, url); }
+  catch (err) { $("#face-hint").dataset.tone = "error"; $("#face-hint").textContent = `That photo didn't upload: ${err.message}`; }
   frame.classList.remove("shimmer");
-});
+}
 $("#cast-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const f = film(), c = castMember();
@@ -958,7 +993,7 @@ async function runTask(s, engine = s && engineOf(s)) {
     await ensurePictures(f, s);
     const url = (await api.makeClip(s, onProgress, f.look, {
       engine, resolution: f.res || "768P", lines: s.lines.filter((l) => l.text.trim()), who: s.who || [], place: f.places?.find((p) => p.name === s.place) || null, images: f.images || [],
-      cast: f.cast.map((c) => ({ name: c.name, look: c.look || "", sound: c.sound || {}, portrait: c.portrait || "" })),
+      cast: f.cast.map((c) => ({ name: c.name, look: c.photo && c.portrait ? "" : c.look || "", sound: c.sound || {}, portrait: c.portrait || "" })),
     })).url;
     if (had) s.prev = had;
     s.clipUrl = url; s.lipsync = false; s.clipQuality = "h3"; s.madeWith = engine; // "h3" here means: carries its own sound

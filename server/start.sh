@@ -13,5 +13,6 @@ command -v ffmpeg >/dev/null || { apt-get update -qq && apt-get install -y -qq f
 # The server's few Python packages live on the volume, installed once
 V=$W/venvs/web
 [ -x "$V/bin/python" ] || { python3 -m venv "$V" && "$V/bin/pip" install -q fastapi uvicorn python-multipart; }
+"$V/bin/python" -c "import PIL, pillow_heif" 2>/dev/null || "$V/bin/pip" install -q pillow pillow-heif  # reads photos, iPhone ones too
 
 exec "$V/bin/python" "$W/movie-gen-ai/server/app.py"

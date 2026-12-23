@@ -67,6 +67,10 @@
       <form class="stage__in" id="home-form">
         <h1 id="library-h">What will you film today?</h1>
         <div class="composer">
+<fieldset class="field">
+<legend class="visually-hidden">Who writes the script</legend>
+<div class="seg seg--2"><label><input type="radio" name="home-own" value="" checked><span>Write it for me</span></label><label><input type="radio" name="home-own" value="own"><span>Use my script</span></label></div>
+</fieldset>
           <textarea id="home-idea" rows="2" required aria-labelledby="library-h" placeholder="Describe the film, or one whole scene: who is in it, what they do, what they say, the light, the camera."></textarea>
           <div class="composer__row">
             <div class="pics" data-pics="home-idea"></div>
@@ -119,8 +123,13 @@
             <span class="refs__note" id="refs-note"></span>
           </button>
 
+          <fieldset class="field">
+<legend class="visually-hidden">Who writes the script</legend>
+<div class="seg seg--2"><label><input type="radio" name="own" value="" checked><span>Write it for me</span></label><label><input type="radio" name="own" value="own"><span>Use my script</span></label></div>
+</fieldset>
+          <p class="hint" id="own-hint" hidden>Every word is kept and split into clips. To choose the cuts yourself, start each one on a new line with “Scene 1”, “Scene 2”.</p>
           <label class="prompt">
-            <span>Prompt</span>
+            <span id="idea-label">Prompt</span>
             <textarea id="idea" name="idea" rows="5" required placeholder="Two old friends meet at a night ferry after twenty years. One of them never left town."></textarea>
           </label>
           <div class="pics" data-pics="idea"></div>
@@ -286,22 +295,26 @@
       </div>
       <div class="sheet__body sheet__body--face">
         <div class="sheet__media">
+          <fieldset class="field">
+<legend class="visually-hidden">Where the face comes from</legend>
+<div class="seg seg--2"><label><input type="radio" name="c-photo" value="" checked><span>Describe them</span></label><label><input type="radio" name="c-photo" value="photo"><span>Use a photo</span></label></div>
+</fieldset>
           <div class="frame frame--face" id="face-frame"><span class="frame__label">No face yet</span></div>
           <div class="acts">
             <button class="btn btn--secondary" type="button" id="face-make">Generate face</button>
-            <label class="btn btn--secondary upload">
-              <input type="file" id="face-upload" accept="image/*" class="visually-hidden">
+            <label class="btn btn--secondary upload" id="face-pick">
+              <input type="file" id="face-upload" accept="image/*,.heic,.heif" class="visually-hidden">
               <span>Upload photo</span>
             </label>
           </div>
-          <p class="hint" id="face-hint">Every scene draws this character from this picture, so they look the same throughout. Use a clear photo of one face, looking at the camera.</p>
+          <p class="hint" id="face-hint"></p>
         </div>
         <div class="sheet__side">
           <label class="field">
             <span>Name</span>
             <input type="text" id="cast-name" maxlength="60" autocomplete="off">
           </label>
-          <label class="field">
+          <label class="field" id="look-field">
             <span>Face and build</span>
             <textarea id="cast-look" rows="4" maxlength="1500" placeholder="Woman in her thirties, round face, short natural hair, slim, green ankara dress"></textarea>
           </label>
@@ -323,7 +336,7 @@
               <label><input type="radio" name="c-gender" value="man"><span>Man</span></label>
             </div>
           </fieldset>
-          <fieldset class="field">
+          <fieldset class="field" id="age-field">
             <legend>Age</legend>
             <div class="seg seg--4">
               <label><input type="radio" name="c-age" value="child"><span>Child</span></label>
@@ -353,7 +366,7 @@
           <div class="acts">
             <button class="btn btn--secondary" type="button" id="place-make">Generate picture</button>
             <label class="btn btn--secondary upload">
-              <input type="file" id="place-upload" accept="image/*" class="visually-hidden">
+              <input type="file" id="place-upload" accept="image/*,.heic,.heif" class="visually-hidden">
               <span>Upload photo</span>
             </label>
           </div>

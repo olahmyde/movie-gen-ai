@@ -7,11 +7,12 @@ their voices and sound, from MiniMax H3 or Meta's Muse Video 2.
     python app.py adduser you@example.com     # set a password (asks for it)
     python app.py                             # serve on :8000
 """
-import getpass, hashlib, hmac, json, math, os, queue, re, secrets, shutil, subprocess, sys, threading, time, uuid
+import getpass, hashlib, hmac, io, json, math, os, queue, re, secrets, shutil, subprocess, sys, threading, time, uuid
 import urllib.request
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, RedirectResponse
 
 ROOT = Path(__file__).resolve().parent.parent          # the repo: front-end files live here
@@ -194,6 +195,7 @@ SCRIPT_SCHEMA = {
     "type": "object", "required": ["title", "cast", "places", "scenes"],
     "properties": {
         "title": {"type": "string"},
+        "everywhere": {"type": "array", "items": {"type": "integer"}},
         "cast": CAST_SCHEMA,
         "places": PLACES_SCHEMA,
         "scenes": {"type": "array", "items": {"type": "object", "required": ["number", "title", "place", "who", "shot", "lines"], "properties": {
@@ -243,15 +245,35 @@ def sentences(text):
     """The writer's text in pieces that join back into exactly the same text."""
     return [p for p in re.findall(r'.+?(?:[.!?]+["”’)]*\s+|\n+|$)', text, re.S) if p]
 
-def own_words(idea, starts):
-    """Cuts the idea into scenes where the script says each one starts. Nothing is lost: every sentence is in exactly one scene."""
+HEADING = re.compile(r"[\s#*\[(]*(?i:(scene|clip|part))\s*#?(\d{1,3})\b(?=\s*(?:[^\w\s]|$)|\s+[A-Z])[\s:.,)\]*–—-]*")
+
+def marked(parts):
+    """Where the writer marked the cuts themselves ("Scene 1", "Clip 2:"): the pieces those lines start, or nothing."""
+    for word in ("clip", "scene", "part"):
+        found = [(i, int(m[2])) for i, p in enumerate(parts) if (i == 0 or parts[i - 1].endswith("\n")) and (m := HEADING.match(p)) and m[1].lower() == word]
+        if len(found) > 1 and [n for _, n in found] == list(range(found[0][1], found[0][1] + len(found))):
+            return [i for i, _ in found]
+    return []
+
+def own_words(idea, starts, everywhere=(), marks=()):
+    """Cuts the idea into scenes where the script (or the writer's own marks) says each one starts. Nothing is lost: every sentence is in
+    exactly one scene, except those said for the whole film ("no subtitles"), which every scene gets."""
     parts, n = sentences(idea), len(starts)
     if len(parts) < n:
         return None
-    at = [0]
-    for i, s in enumerate(starts[1:], 1):  # always forward, with at least one sentence left for each scene after it
-        at.append(min(max(int(s or 0) - 1, at[-1] + 1), len(parts) - (n - i)))
-    return ["".join(parts[a:b]).strip() for a, b in zip(at, at[1:] + [len(parts)])]
+    if marks:
+        at = list(marks)
+        rules = set(range(at[0]))  # what comes before the first mark is about the whole film
+        parts = [HEADING.sub("", p, count=1) if i in marks else p for i, p in enumerate(parts)]
+    else:
+        at, rules = [0], set()
+        for i, s in enumerate(starts[1:], 1):  # always forward, with at least one sentence left for each scene after it
+            at.append(min(max(int(s or 0) - 1, at[-1] + 1), len(parts) - (n - i)))
+    spans = [range(a, b) for a, b in zip(at, at[1:] + [len(parts)])]
+    more = rules | {i - 1 for i in everywhere if isinstance(i, int) and 0 < i <= len(parts)}
+    if all(any(i not in more and parts[i].strip() for i in span) for span in spans):  # unless that would leave a scene with nothing of its own
+        rules = more
+    return ["".join(parts[i] for i in sorted(rules | set(span))).strip() for span in spans]
 
 def keep_references(idea, film):
     """What the writer said about a reference holds in every scene, even where the script model forgot it."""
@@ -273,29 +295,42 @@ def keep_references(idea, film):
                 s["shot"] = f"{s['shot']} {line.strip()}"
     return film
 
-def write_script(idea, seconds, look, scene_len=10, cast=(), images=()):
+def write_script(idea, seconds, look, scene_len=10, cast=(), images=(), own=False):
     n = max(1, math.ceil(seconds / scene_len))    # H3 makes clips of up to 15 s, Muse up to 30
     dur = max(4, min(30, round(seconds / n)))
+    parts = sentences(idea)
+    marks = marked(parts) if own else []
+    if marks:
+        n, dur = len(marks), scene_len
+        if n > 60:
+            raise ValueError(f"That's {n} scenes; one film can have 60. Split it into two films.")
+    elif own:
+        n = min(n, len(parts))
     if FAKE:
         time.sleep(float(os.environ.get("MOVIEGEN_FAKE_DELAY", "0")))
         out = {"title": idea[:40], "cast": [{"name": "Ada", "look": "woman in her thirties, short dark hair, green coat"}, {"name": "Marcus", "look": "man in his forties, grey beard, navy jacket"}],
                "places": [{"name": "Lighthouse room", "inside": True, "look": "round white room, iron stairs"}],
                "scenes": [{"title": f"Scene {i + 1}", "place": "Lighthouse room", "who": ["Ada"], "shot": idea, "lines": [{"who": "Ada", "text": "Test line."}]} for i in range(n)]}
+        for s, shot in zip(out["scenes"], own_words(idea, [i * len(parts) // n + 1 for i in range(n)], (), marks) if own else []):
+            s.update(shot=shot, lines=[])
     else:
-        detailed = len(idea) > 300
+        detailed = own or len(idea) > 300
         # A long description is filmed in the writer's own words; asked to copy it, the script model cuts it to a fifth
-        verbatim = detailed and len(idea) / n >= 500
-        told = "\n".join(f"[{i + 1}] {p.strip()}" for i, p in enumerate(sentences(idea))) if verbatim else idea
+        verbatim = own or len(idea) / n >= 500
+        told = "\n".join(f"[{i + 1}] {p.strip()}" for i, p in enumerate(parts)) if verbatim else idea
         prompt = (f"Write a short film of exactly {n} scene{'s' if n > 1 else ''}, each about {dur} seconds on screen. Number them 1 to {n} and write all {n}.\n"
                   f"Idea:\n<<<\n{told}\n>>>\n"
                   + ("The idea is numbered by sentence. It is filmed in the writer's own words, so for each scene give first: the number of the sentence "
-                     "where that scene starts, in order, scene 1 at 1, shared out so each scene has about the same to show. Keep shot to one short sentence. " if verbatim else
+                     "where that scene starts, in order, " + (f"exactly these, because the writer marked them: {', '.join(str(m + 1) for m in marks)}. " if marks else
+                     "scene 1 at 1, shared out so each scene has about the same to show, never splitting one action or one exchange of dialogue. ")
+                     + "In everywhere, list the numbers of the sentences that hold for the whole film rather than for one moment: rules (\"No subtitles\"), style, "
+                     "camera or sound instructions, and descriptions of what never changes. Never list action or dialogue there. Keep shot to one short sentence. " if verbatim else
                      "The idea is detailed: the writer has already decided what happens. Keep all of it, in the writer's own order and words: every action, "
                      "object, gesture, camera move, light and sound goes into the shots, which may be as long as that needs. Put their dialogue in "
                      "lines, word for word. Do not shorten, summarise or replace anything; only divide it between the scenes"
                      + (". " if n > 1 else ", which here is one single scene. ") if detailed else "") +
                   f"Visual look: {look}.\nFor each scene give a short title, a one-paragraph shot description a video model "
-                  f"can render (subject, action, setting, camera, light; no dialogue in it), and {'every line the writer wrote' if detailed else f'up to {max(1, dur // 4)} short spoken lines that fit comfortably in {dur} seconds'}. When a scene has a line, its shot must show that character on camera, "
+                  f"can render (subject, action, setting, camera, light; no dialogue in it), and {'every line the writer wrote, never one they did not' if detailed else f'up to {max(1, dur // 4)} short spoken lines that fit comfortably in {dur} seconds'}. When a scene has a line, its shot must show that character on camera, "
                   f"facing us and speaking it; a scene with nobody speaking has no lines. {'The characters of the idea' if detailed else 'Two to four characters'}, each with a full name (first and last), and lines "
                   f"that call them by that name. Everyone who speaks is in the cast. For each character "
                   f"give a one-line look (age, build, face, hair, clothes) and repeat it word for word whenever they appear in a shot, "
@@ -311,7 +346,9 @@ def write_script(idea, seconds, look, scene_len=10, cast=(), images=()):
                   + ("A scene this long needs two or three beats in its shot, in order. " if dur > 15 else "")
                   + "Title the film in five words or fewer.")
         out = ask_json("You write short films for a video model.", SCRIPT_SCHEMA, prompt)
-        shots = own_words(idea, [s.get("first") for s in out["scenes"][:n]]) if verbatim else None
+        while len(out["scenes"]) < len(marks):  # a scene the script model forgot is still filmed
+            out["scenes"].append({"title": f"Scene {len(out['scenes']) + 1}", "lines": []})
+        shots = own_words(idea, [s.get("first") for s in out["scenes"][:n]], out.get("everywhere") or (), marks) if verbatim else None
         for s, shot in zip(out["scenes"], shots or []):
             s["shot"] = shot
             if QUOTED.search(shot):  # what they say is already in the writer's words
@@ -694,7 +731,7 @@ def script(body: dict, request: Request):
     cast = [{"name": str(c.get("name", ""))[:60], "look": str(c.get("look", ""))[:1500]} for c in body.get("cast") or [] if isinstance(c, dict)][:6]
     images = [str(n) for n in body.get("images") or [] if NAME.fullmatch(str(n))][:REFERENCES]
     # A job, like the clips: a long script can take longer than the 100 seconds Runpod's link allows
-    return {"id": submit("script", lambda j: write_script(idea, seconds, str(body.get("look", ""))[:100], scene_len, cast, images))["id"]}
+    return {"id": submit("script", lambda j: write_script(idea, seconds, str(body.get("look", ""))[:100], scene_len, cast, images, body.get("own") is True))["id"]}
 
 def clean_place(p):
     if not isinstance(p, dict) or not str(p.get("name", "")).strip():
@@ -801,6 +838,18 @@ def portrait(body: dict, request: Request):
     job = submit("portrait", lambda j: make_portrait(j, name, look, str(body.get("filmLook", ""))[:100]))
     return {"id": job["id"]}
 
+def read_photo(data, out):
+    """Any photo a phone or browser saves (JPG, PNG, WebP, iPhone HEIC, AVIF) as a JPG: upright, at most 1024 px, on white where it is see-through."""
+    from PIL import Image, ImageOps
+    from pillow_heif import register_heif_opener
+    register_heif_opener()
+    im = ImageOps.exif_transpose(Image.open(io.BytesIO(data)))
+    im.thumbnail((1024, 1024))
+    if im.mode == "CMYK":
+        im = im.convert("RGB")
+    im = im.convert("RGBA")
+    Image.alpha_composite(Image.new("RGBA", im.size, "white"), im).convert("RGB").save(out, quality=92)
+
 @app.post("/api/portrait/upload")
 async def portrait_upload(request: Request):
     user(request)
@@ -810,16 +859,12 @@ async def portrait_upload(request: Request):
     data = await f.read()
     if len(data) > 15 * 1024 * 1024:
         raise HTTPException(413, "Keep the photo under 15 MB.")
-    raw, out = FILES / f"{uuid.uuid4().hex}.upload", FILES / f"{uuid.uuid4().hex}.jpg"
-    raw.write_bytes(data)
-    try:  # one frame, at most 1024 px on the long side, on white where it is see-through
-        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(raw), "-frames:v", "1", "-q:v", "2",
-                        "-filter_complex", "scale='min(1024,iw)':'min(1024,ih)':force_original_aspect_ratio=decrease,format=rgba,split[a][b];"
-                        "[b]drawbox=c=white:t=fill:replace=1[w];[w][a]overlay=format=auto,format=yuvj420p", str(out)], check=True)
-    except subprocess.CalledProcessError:
+    out = FILES / f"{uuid.uuid4().hex}.jpg"
+    try:
+        await run_in_threadpool(read_photo, data, out)
+    except Exception as e:  # Pillow has many ways to say no
+        print("photo not read:", repr(e)[:200], data[:16], flush=True)
         raise HTTPException(400, "That file isn't a photo we can read. Try a JPG or PNG.")
-    finally:
-        raw.unlink(missing_ok=True)
     return {"url": url_of(out)}
 
 @app.post("/api/audio/upload")

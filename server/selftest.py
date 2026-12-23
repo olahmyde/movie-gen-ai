@@ -151,6 +151,19 @@ try:
         got = app.own_words(idea, starts)
         assert len(got) == len(starts) and all(got) and "".join("".join(got).split()) == "".join(idea.split()), (starts, got)
     assert app.own_words("One. Two.", [1, 2, 3]) is None
+    # their own script: they mark the cuts, and what holds for the whole film is in every scene
+    script = "Warm light throughout.\nScene 1: The church\nMaya waits. In scene 2 she leaves.\nSCENE 2 - INT. BUS\nShe rides home.\nNo subtitles."
+    parts = app.sentences(script)
+    assert app.marked(parts) == [1, 4], parts
+    assert app.own_words(script, [None, None], [8], app.marked(parts)) == ["Warm light throughout.\nThe church\nMaya waits. In scene 2 she leaves.\nNo subtitles.",
+                                                                       "Warm light throughout.\nINT. BUS\nShe rides home.\nNo subtitles."], app.own_words(script, [None, None], [8], app.marked(parts))
+    assert app.own_words("A runs. B sits. No subtitles.", [1, 2], [3]) == ["A runs. No subtitles.", "B sits. No subtitles."]
+    assert app.own_words("A runs. No subtitles.", [1, 2], [2]) == ["A runs.", "No subtitles."], "a rule is never all a scene has"
+    for text in ("Scene 1 only.\nThen more.", "Scene 1 and scene 2 are in church.\nScene 2 is dark.", "Part of it.\nPart 3 a\nScene 5\nScene 9"):
+        assert app.marked(app.sentences(text)) == [], text
+    mine2 = answer(req("/api/script", {"idea": script, "seconds": 30, "sceneSeconds": 15, "own": True})[1]["id"])
+    assert [x["dur"] for x in mine2["scenes"]] == [15, 15] and "She rides home." in mine2["scenes"][1]["shot"] and "Maya" not in mine2["scenes"][1]["shot"], mine2
+    assert len(answer(req("/api/script", {"idea": "He runs. He falls.", "seconds": 60, "sceneSeconds": 10, "own": True})[1]["id"])["scenes"]) == 2, "never more scenes than sentences"
     kept = app.keep_references("Maya is image1. The old kitchen is image2. Maya speaks with the voice in audio1. audio2 is soft music throughout.", {
         "cast": [{"name": "Maya Cole", "look": "guessed"}, {"name": "Eli Voss", "look": "tall"}], "places": [{"name": "Grandma's Kitchen", "look": "guessed"}, {"name": "Garden", "look": "green"}],
         "scenes": [{"shot": "She waits.", "who": ["Maya Cole"], "lines": []}, {"shot": "He waits.", "who": ["Eli Voss"], "lines": []}]})
@@ -160,6 +173,17 @@ try:
     s, see = req("/api/portrait/upload", body.replace(png, clear), f"multipart/form-data; boundary={b}")
     px = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(app.file_of(see["url"])), "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True).stdout
     assert min(px) > 240, "see-through pictures sit on white"
+    from io import BytesIO
+    from PIL import Image
+    from pillow_heif import register_heif_opener
+    register_heif_opener()
+    for kind in ("HEIF", "AVIF", "WEBP", "JPEG", "GIF"):  # what iPhones, WhatsApp and browsers save, straight or in CMYK
+        pic, turned = BytesIO(), Image.Exif()
+        turned[0x0112] = 6
+        Image.new("CMYK" if kind == "JPEG" else "RGB", (1600, 800)).save(pic, kind, **({"exif": turned} if kind == "JPEG" else {}))
+        s, got = req("/api/portrait/upload", body.replace(png, pic.getvalue()), f"multipart/form-data; boundary={b}")
+        assert s == 200 and Image.open(app.file_of(got["url"])).size == ((512, 1024) if kind == "JPEG" else (1024, 512)), (kind, got)
+    assert req("/api/portrait/upload", body.replace(png, b"not a photo"), f"multipart/form-data; boundary={b}")[0] == 400
 
     # places: drawn once, sent with every scene; older films get theirs from a breakdown
     assert film["places"][0]["name"] == film["scenes"][0]["place"] and film["scenes"][0]["who"] == ["Ada"], film

@@ -257,6 +257,7 @@ select:disabled { color: var(--color-muted); cursor: not-allowed; }
 .composer > textarea { display: block; border: 0; background: none; padding: var(--space-sm) var(--space-sm) var(--space-xs); font-size: var(--text-lg); min-height: 5rem; max-height: 30dvh; field-sizing: content; resize: none; }
 .composer > textarea:focus-visible { outline: none; } /* the whole card carries the ring */
 .composer:has(> textarea:focus-visible) { outline: 2px solid var(--color-focus); }
+.composer > .field { max-width: 22rem; padding: var(--space-2xs); }
 .composer .pics:has(.pic) { flex: 1 1 100%; } /* with pictures it takes its own row */
 .composer .pics__add { min-height: 52px; }
 .composer__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs); }
@@ -338,6 +339,7 @@ select:disabled { color: var(--color-muted); cursor: not-allowed; }
 .sheet__head h2 { font-size: var(--text-xl); font-weight: 700; }
 .sheet__body { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--space-lg); }
 .sheet__body--face { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+.sheet__media > .field { width: 100%; }
 .sheet__media { display: flex; flex-direction: column; gap: var(--space-sm); align-items: flex-start; }
 #shot-dialog .sheet__media { position: sticky; top: var(--space-md); align-self: start; align-items: stretch; } /* the clip and Remake stay put beside a long prompt */
 .sheet__side { display: flex; flex-direction: column; gap: var(--space-md); min-width: 0; }
