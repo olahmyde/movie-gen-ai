@@ -108,7 +108,8 @@
   <!-- Pictures: images on their own, without a movie -->
   <main class="home" id="pictures" hidden aria-labelledby="pictures-h">
     <form class="picform" id="pic-form">
-      <h1 id="pictures-h">Make a picture</h1>
+      <ul class="samples" id="samples" aria-label="Pictures to start from"></ul>
+      <h1 id="pictures-h">What do you want to see?</h1>
       <div class="composer">
         <textarea id="pic-idea" rows="2" required aria-labelledby="pictures-h" placeholder="Describe the picture: who or what is in it, where, the light, the style."></textarea>
         <div class="composer__row">
@@ -120,10 +121,10 @@
         </div>
       </div>
       <p class="hint" id="pic-error" role="alert" hidden></p>
+      <p class="hint">Or click a picture above to start from its words.</p>
     </form>
-    <section aria-labelledby="wall-h">
+    <section class="wallbox" id="wallbox" aria-labelledby="wall-h">
       <h2 class="home__h" id="wall-h">Your pictures</h2>
-      <p class="hint" id="wall-empty">Pictures you generate are kept here. You can download them or use them in a movie.</p>
       <ul class="wall" id="wall"></ul>
     </section>
   </main>
@@ -240,7 +241,6 @@
         <div class="reel__foot">
           <p class="num" id="reel-meta"></p>
           <div class="acts">
-            <button class="btn btn--secondary" id="clip-add" type="button"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>Add a clip</button>
             <button class="btn btn--light" id="export-btn" type="button"></button>
           </div>
         </div>
@@ -430,6 +430,26 @@
         <button class="btn btn--text sheet__del" type="button" id="sd-del"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg>Delete this clip</button>
       </div>
     </div>
+  </dialog>
+
+  <!-- One more clip, without leaving the board -->
+  <dialog class="sheet sheet--narrow" id="quick-dialog" aria-labelledby="qc-title">
+    <div class="sheet__head">
+      <h2 id="qc-title">New clip</h2>
+      <button class="btn btn--secondary" type="button" data-close>Close</button>
+    </div>
+    <form class="sheet__side" id="quick-form">
+      <label class="field">
+        <span>Prompt</span>
+        <textarea rows="5" id="qc-shot" required placeholder="What happens in this clip: who is in it, where they are, the light, the camera. Put what they say in quotation marks."></textarea>
+      </label>
+      <div class="pics" data-pics="qc-shot"></div>
+      <div class="pair">
+        <label class="field"><span>Clip length</span><select id="qc-len"></select></label>
+        <label class="field"><span>Video model</span><select id="qc-engine"><option value="muse">Muse Video 2</option><option value="turbo">H3 Turbo</option></select></label>
+      </div>
+      <button class="btn btn--primary btn--big" type="submit" id="qc-go"></button>
+    </form>
   </dialog>
 
   <script src="api.js"></script>

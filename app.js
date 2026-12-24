@@ -295,7 +295,7 @@ function putName(area, name) {
 function hintPics(box) {
   const f = picsFilm(box.dataset.pics), hint = $(".pics__hint", box);
   if (!hint) return;
-  const list = f?.images || [], used = named($(`#${box.dataset.pics}`).value), whole = box.dataset.pics !== "sd-shot";
+  const list = f?.images || [], used = named($(`#${box.dataset.pics}`).value), whole = !["sd-shot", "qc-shot"].includes(box.dataset.pics);
   const idle = whole ? list.filter((i) => !used.has(i.name)) : [], lost = list.length ? [...used].filter((n) => !list.some((i) => i.name === n)) : [];
   $$(".pic__use", box).forEach((b, i) => list[i] && b.classList.toggle("is-used", used.has(list[i].name)));
   const deaf = [...used].some((n) => n.startsWith("audio")) && f.engine !== "muse" && list.length;
@@ -343,10 +343,10 @@ document.addEventListener("paste", (e) => {
   const files = [...e.clipboardData.files], text = e.clipboardData.getData("text/plain").trim();
   if (!files.length || (text && !files.some((x) => text.includes(x.name)))) return; // text copied from Word brings a picture of itself along
   const open = $("dialog[open]")?.id, photo = files.find(isPhoto);
-  if (open && !["char-dialog", "shot-dialog"].includes(open)) return;
+  if (open && !["char-dialog", "shot-dialog", "quick-dialog"].includes(open)) return;
   e.preventDefault();
   if (open === "char-dialog") return usePhoto(photo);
-  const key = open ? "sd-shot" : !$("#library").hidden ? "home-idea" : !$("#pictures").hidden ? "pic-idea" : "idea";
+  const key = open === "quick-dialog" ? "qc-shot" : open ? "sd-shot" : !$("#library").hidden ? "home-idea" : !$("#pictures").hidden ? "pic-idea" : "idea";
   if (key === "idea") showTab("script");
   addPics(key, files);
 });
@@ -478,11 +478,11 @@ function nextStep(f) {
   if (building) return { label: "Joining the clips", busy: true };
   if (batchRunning) return { label: batchStop ? "Stopping after this clip" : "Stop after this clip", tone: "stop", off: batchStop, run: () => { batchStop = true; renderGo(); } };
   if (!f.scenes.length) return { label: scriptLabel(f), cost: "under 1¢", run: () => $("#pane-script").requestSubmit() };
-  if (todo.length) return { label: todo.length === 1 ? "Generate the clip" : `Generate ${todo.length} clips`, cost: money(costOf(todo, f)), run: () => makeAll(todo) };
+  if (todo.length) return { label: todo.length === 1 ? "Generate clip" : `Generate ${todo.length} clips`, cost: money(costOf(todo, f)), run: () => makeAll(todo) };
   if (f.scenes.some((s) => s.clip === "busy")) return { label: "Generating the clip", busy: true };
   const again = f.scenes.filter((s) => s.changed && s.shot.trim());
   if (again.length) return { label: again.length === 1 ? "Remake the edited clip" : `Remake ${again.length} edited clips`, cost: money(costOf(again, f)), run: () => makeAll(again) };
-  return { label: "Add a clip", run: addClip }; // joining and watching are in the timeline
+  return { label: "Generate clip", run: openQuick }; // all made: write the next one. Joining and watching are in the timeline
 }
 function renderGo() {
   const n = nextStep(film()), b = $("#go");
@@ -820,6 +820,13 @@ function renderBoard() {
   const ul = $("#shots");
   ul.innerHTML = "";
   f.scenes.forEach((s, i) => ul.append(shotCard(s, i)));
+  if (f.scenes.length) {
+    const li = document.createElement("li");
+    li.className = "shot--add";
+    li.innerHTML = `<button type="button"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>Add a clip</button>`;
+    li.firstChild.addEventListener("click", openQuick);
+    ul.append(li);
+  }
   if ($("#shot-dialog").open) paintSheet();
 }
 
@@ -887,23 +894,44 @@ function paintSheet(full = false) {
 }
 /* ---------- Adding, resizing and deleting clips ---------- */
 function retime(f) { f.scenes.reduce((t, s) => { s.start = t; return t + s.dur; }, 0); }
-function addClip() {
+// The + after the last clip: a small window, and nothing joins the movie until Generate is pressed
+let quickFilm = null;
+function openQuick() {
   const f = film();
   if (writing) return toast("The script is still being written. Add a clip when it’s done.");
   if (f.scenes.length >= 60) return toast("One movie can have 60 clips.");
+  if (quickFilm !== f.id) { // a prompt you didn't generate waits here until you change film
+    quickFilm = f.id; $("#qc-shot").value = ""; $("#qc-engine").value = filmEngine(f); paintQuick(f.sceneLen || 10);
+  }
+  paintQuick(); paintPics($('[data-pics="qc-shot"]'));
+  $("#quick-dialog").showModal(); $("#qc-shot").focus();
+}
+function paintQuick(want = Number($("#qc-len").value)) {
+  const e = $("#qc-engine").value, dur = Math.min(want, LONGEST[e]);
+  $("#qc-len").replaceChildren(...CLIP_LENGTHS.filter((n) => n <= LONGEST[e]).map((n) => new Option(`${n} s`, n, false, n === dur)));
+  $("#qc-go").textContent = `Generate clip, ${money(clipCost(dur, e))}`;
+}
+$("#qc-engine").addEventListener("change", () => paintQuick());
+$("#qc-len").addEventListener("change", () => paintQuick());
+$("#quick-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const f = film(), shot = $("#qc-shot").value.trim();
+  if (!shot) return;
+  if (uploading) return toast("Your pictures are still uploading. Try again in a moment.");
   let n = f.scenes.length + 1;
   while (f.scenes.some((s) => s.title === `Clip ${n}`)) n++;
-  const s = { id: crypto.randomUUID(), title: `Clip ${n}`, shot: "", who: [], lines: [], dur: Math.min(f.sceneLen || 10, LONGEST[filmEngine(f)]), clip: "none" };
-  f.scenes.push(s); retime(f);
-  save(); render(); openSheet(s.id); $("#sd-shot").focus();
-}
+  const s = { id: crypto.randomUUID(), title: `Clip ${n}`, shot, who: [], lines: [], dur: Number($("#qc-len").value), clip: "none" };
+  f.scenes.push(s); retime(f); save();
+  $("#qc-shot").value = ""; $("#quick-dialog").close();
+  render(); runTask(s, $("#qc-engine").value);
+  $(`.shot[data-id="${s.id}"]`).scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block: "center" });
+});
 function dropClip(s) {
   const f = film();
   f.scenes = f.scenes.filter((x) => x !== s); retime(f);
   if (s.clipUrl) f.movie = null;
   save(); render();
 }
-$("#clip-add").addEventListener("click", addClip);
 $("#sd-del").addEventListener("click", () => {
   const s = sheetScene();
   if ((s.clipUrl || s.shot.trim()) && !confirm(`Delete "${s.title}"? Its prompt and video leave this movie. This can't be undone.`)) return;
@@ -915,7 +943,6 @@ $("#sd-len").addEventListener("change", (e) => {
   if (s.dur > 15) sheetEngine = "muse";
   retime(film()); edited(s); paintSheet(); renderReel();
 });
-$("#shot-dialog").addEventListener("close", () => { const s = sheetScene(); if (s && !s.shot.trim() && !s.lines.length && !s.clipUrl && s.clip === "none") dropClip(s); }); // opened, nothing written
 $("#shot-dialog").addEventListener("close", () => { if (playback?.frame === $("#sd-frame")) stopPlayback(); $("#sd-frame video")?.pause(); renderBoard(); });
 $("#sd-play").addEventListener("click", () => (playback?.frame === $("#sd-frame") ? stopPlayback() : play($("#sd-frame"), [sheetScene()], $("#sd-play"))));
 $('#sd-clip [data-act="clip"]').addEventListener("click", () => runTask(sheetScene(), sheetEngine));
@@ -1060,16 +1087,45 @@ $("#download-btn").addEventListener("click", () => {
 
 /* ---------- Pictures: images on their own ---------- */
 const RATIO = { wide: 16 / 9, square: 1, tall: 9 / 16 };
-let pictures = [], drawing = [], picOpen = null;
+let pictures = [], drawing = [], picOpen = null, listed = false;
+// Made with this page's own model from these exact words; a different six each visit
+const SAMPLES = [
+  ["market", "wide", "A flower seller on a wooden boat piled with pink lotus at a floating market, soft dawn mist over the water, 35mm photo"],
+  ["fox", "wide", "A red fox asleep in fresh snow under a pine tree, snowflakes on its fur, blue early light, wildlife photo"],
+  ["house", "wide", "A small glass house on a mossy cliff above a grey sea, warm lamps on inside, dusk, architecture photo"],
+  ["perfume", "square", "A green glass perfume bottle on wet black stone with one fern leaf, hard side light, product photo"],
+  ["ramen", "square", "A bowl of ramen seen from above on a dark blue table, steam rising, a soft egg and spring onions, food photo"],
+  ["paper", "square", "A paper cut-out city at night with layered blue paper hills and a round yellow moon, handmade illustration"],
+  ["dancer", "tall", "A dancer in a flowing cobalt blue dress mid-leap against a plain red wall, sharp midday sun, fashion photo"],
+  ["elder", "tall", "Portrait of an elderly Yoruba man in an embroidered white agbada and cap, laughing, soft window light, dark green wall"],
+  ["astronaut", "tall", "An astronaut watering a tomato plant inside a small greenhouse on the moon, storybook gouache painting"],
+];
+function renderSamples() {
+  if ($("#samples").children.length) return;
+  const mix = (a) => a.map((x) => [Math.random(), x]).sort((x, y) => x[0] - y[0]).map((x) => x[1]);
+  const by = ["wide", "square", "tall"].map((s) => mix(SAMPLES.filter((x) => x[1] === s)));
+  // one of each shape in each half, so any row is the same height; a phone shows the first half
+  [0, 1].flatMap((n) => mix(by.map((x) => x[n]))).forEach(([key, shape, words]) => {
+    const li = document.createElement("li"), b = document.createElement("button"), box = $("#pic-idea");
+    li.style.setProperty("--ratio", RATIO[shape]);
+    b.type = "button"; b.title = words; b.setAttribute("aria-label", `Start from: ${words}`);
+    b.append(Object.assign(document.createElement("img"), { src: `assets/pic-${key}.jpg`, alt: "" }));
+    b.addEventListener("click", () => {
+      if (box.value.trim() && !SAMPLES.some((s) => s[2] === box.value) && !confirm("Replace what you wrote with this picture's words?")) return;
+      box.value = words; $("#pic-shape").value = shape; box.dispatchEvent(new Event("input")); box.focus();
+    });
+    li.append(b); $("#samples").append(li);
+  });
+}
 async function renderPictures() {
-  renderPics(); picCost(); paintWall();
-  try { pictures = await api.listPictures(); } catch (err) { toast(`Couldn't load your pictures: ${err.message}`); }
+  renderSamples(); renderPics(); picCost(); paintWall();
+  try { pictures = await api.listPictures(); listed = true; } catch (err) { toast(`Couldn't load your pictures: ${err.message}`); }
   paintWall();
 }
 // From words it costs under a cent; copying what's in your pictures takes the 4 cent model
 const picCost = () => ($("#pic-cost").textContent = [...named($("#pic-idea").value)].some((n) => pad.images.some((i) => i.name === n)) ? "4¢ a picture" : "Under 1¢ a picture");
 function paintWall() {
-  $("#wall-empty").hidden = !!(pictures.length || drawing.length);
+  $("#wallbox").hidden = listed && !pictures.length && !drawing.length;
   $("#wall").replaceChildren(...drawing.map((d) => {
     const li = Object.assign(document.createElement("li"), { className: "wall__one shimmer" });
     li.style.setProperty("--ratio", RATIO[d.shape]); li.setAttribute("aria-label", "Generating a picture");
