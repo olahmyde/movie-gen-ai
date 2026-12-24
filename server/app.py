@@ -205,13 +205,6 @@ SCRIPT_SCHEMA = {
     },
 }
 
-BREAKDOWN_SCHEMA = {
-    "type": "object", "required": ["places", "people", "scenes"],
-    "properties": {"places": PLACES_SCHEMA, "people": CAST_SCHEMA, "scenes": {"type": "array", "items": {
-        "type": "object", "required": ["number", "place", "who"], "properties": {
-            "number": {"type": "integer"}, "place": {"type": "string"}, "who": {"type": "array", "items": {"type": "string"}}}}}},
-}
-
 def ask_json(role, schema, prompt, temperature=0.8):
     system = f"{role} Answer with one JSON object and nothing else, matching this JSON schema: {json.dumps(schema)}"
     for left in (2, 1, 0):
@@ -225,21 +218,6 @@ def ask_json(role, schema, prompt, temperature=0.8):
 as_cast = lambda c: {"name": c["name"], "look": c.get("look", ""),
                      "sound": {"gender": c.get("gender", ""), "age": c.get("age", ""), "accent": c.get("accent", ""), "notes": ""}}
 as_place = lambda p: {"name": p["name"], "inside": bool(p.get("inside")), "look": p.get("look", "")}
-
-def breakdown(scenes, cast):
-    """For a film written before places existed: its places, who is in each scene, and speakers missing from the cast."""
-    if FAKE:
-        return {"places": [{"name": "Church", "inside": True, "look": "small white wooden church, dark pews in two rows"}],
-                "people": [], "scenes": [{"place": "Church", "who": [c["name"] for c in cast]} for _ in scenes]}
-    have = {c["name"] for c in cast}
-    missing = sorted({l["who"] for s in scenes for l in s["lines"]} - have)
-    out = ask_json("You are the continuity supervisor on a short film.", BREAKDOWN_SCHEMA,
-                   "Read this film's scenes in order. " + PLACES_HOW + WHO_HOW + (f"These characters are missing from the cast, so describe each of them in people, "
-                   f"under exactly this name, and include them in who: {', '.join(missing)}." if missing else "Leave people empty.") + "\n\nCast: "
-                   + json.dumps(cast) + "\n\nScenes: " + json.dumps([{"number": i + 1, **s} for i, s in enumerate(scenes)]), 0.2)
-    by = {s.get("number"): s for s in out["scenes"]}
-    return {"places": [as_place(p) for p in out["places"][:12]], "people": [as_cast(c) for c in out["people"][:4]],
-            "scenes": [{"place": by.get(i + 1, {}).get("place", ""), "who": by.get(i + 1, {}).get("who", [])} for i in range(len(scenes))]}
 
 def sentences(text):
     """The writer's text in pieces that join back into exactly the same text."""
@@ -291,7 +269,7 @@ def own_words(idea, starts, everywhere=(), marks=()):
 def keep_references(idea, film):
     """What the writer said about a reference holds in every scene, even where the script model forgot it."""
     for said, picture in re.findall(r"([^.!?\n]{2,60}?)\s+is\s+(?:exactly\s+|shown in\s+|in\s+|from\s+)?@?(image ?\d{1,2})\b", idea, re.I):
-        look = f"exactly as in {picture.lower().replace(' ', '')}"
+        look = f"exactly as in @{picture.lower().replace(' ', '')}"
         for c in film["cast"]:
             if named(c, said, film["cast"]):
                 c["look"] = look
@@ -375,7 +353,14 @@ def write_script(idea, seconds, look, scene_len=10, cast=(), images=(), own=Fals
                        "who": s.get("who", []), "lines": s["lines"][:12], "start": t, "dur": dur})
         t += dur
     film = {"title": out["title"], "cast": cast, "places": [as_place(p) for p in out.get("places", [])[:12]], "scenes": scenes}
-    return keep_references(idea, film) if images else film
+    if images:
+        keep_references(idea, film)
+    by = {p["name"]: p for p in film["places"]}
+    for s in scenes:  # where it happens is part of the prompt, in the same words every time, so it can be read and changed there
+        p = by.get(s.pop("place"))
+        if p:
+            s["shot"] += f"\nSetting: {p['name']}, {'indoors' if p['inside'] else 'outdoors'}. {p['look']}"
+    return film
 
 
 # ---------- stills and faces: Z-Image Turbo on fal.ai, about half a cent each ----------
@@ -404,12 +389,14 @@ def with_looks(shot, people):
         out += f" {' and '.join(c['name'] for c in people)} are {len(people)} different people; each appears exactly once."
     return out
 
-def setting(place):
-    """The scene's place in fixed words, so a pew never ends up on the lawn."""
+def setting(place, shot=""):
+    """The scene's place in fixed words, so a pew never ends up on the lawn. A shot that already describes it isn't told twice."""
     if not place:
         return ""
     where = ("This is indoors: the camera is inside the room, with its walls and ceiling around everyone." if place.get("inside")
              else "This is outdoors.")
+    if place["look"] and place["look"] in shot:
+        return f" {where}"
     return f" The setting is {place['name']}: {place['look'].rstrip('.')}. {where}"
 
 def make_place(job, place, film_look):
@@ -441,7 +428,7 @@ def make_keyframe(job, shot, look, people, speaker, span, place=None, images=())
         out = FILES / f"{uuid.uuid4().hex}.png"
         subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=1024x576", "-frames:v", "1", str(out)], check=True)
         return out
-    prompt = f"{look}. Cinematic film still, wide 16:9 frame. {with_looks(shot, people)}{setting(place)}"
+    prompt = f"{look}. Cinematic film still, wide 16:9 frame. {with_looks(shot, people)}{setting(place, shot)}"
     if speaker:
         prompt += f" {speaker} is in the foreground facing the camera, face clearly visible, speaking."
     prompt += " Realistic, natural skin, film grain, no text."
@@ -452,6 +439,26 @@ def make_keyframe(job, shot, look, people, speaker, span, place=None, images=())
                                             "image_urls": [data_uri(p) for _, _, p in refs],
                                             "aspect_ratio": "16:9", "output_format": "png", "num_images": 1}, job, span, 20)
     return download(r["images"][0]["url"], ".png")
+
+SHAPES = {"wide": ("16:9", (1536, 864)), "square": ("1:1", (1152, 1152)), "tall": ("9:16", (864, 1536))}
+
+def make_picture(job, prompt, shape, images, who):
+    """A picture on its own, from the Pictures page: Z-Image from words (under a cent), Nano Banana when the prompt names pictures (4 cents)."""
+    ratio, size = SHAPES[shape]
+    text, refs, _ = name_images(prompt, images, [], "reference image ")
+    if FAKE:
+        out = FILES / f"{uuid.uuid4().hex}.png"
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", f"testsrc2=size={size[0]}x{size[1]}", "-frames:v", "1", str(out)], check=True)
+    elif refs:
+        r = fal_run("fal-ai/nano-banana/edit", {"prompt": f"{guide(refs, 'Reference image ')} {text}", "image_urls": [data_uri(p) for _, _, p in refs],
+                                                "aspect_ratio": ratio, "output_format": "png", "num_images": 1}, job, (0, 1), 20)
+        out = download(r["images"][0]["url"], ".png")
+    else:
+        out = zimage(job, text, size)
+    # Listed here, not by the page, so a picture that was paid for is kept even if the page was closed meanwhile
+    pic = {"id": out.stem, "url": url_of(out), "prompt": prompt, "shape": shape, "at": int(time.time() * 1000), "by": who}
+    (PICTURES / f"{out.stem}.json").write_text(json.dumps(pic))
+    return pic
 
 def references(people, place, most):
     """The pictures a scene is made from: (kind, name, file), faces first, then the place."""
@@ -535,7 +542,7 @@ def make_clip(job, shot, look, seconds, cast=(), lines=(), engine="turbo", res="
     talk = f" {spoken(lines, cast)} They start speaking right away; lips move in sync with the words; natural room sound." if lines \
         else (" The quoted words are spoken aloud, lips in sync; natural room sound."
               + "".join(f" {c['name']} has a {v} voice." for c in people if (v := voice(c)))) if said else " Natural ambient sound, no speech."
-    prompt = f"{look}. {with_looks(shot, people)}{setting(place)}{talk}"
+    prompt = f"{look}. {with_looks(shot, people)}{setting(place, shot)}{talk}"
     if engine == "muse" and not FAKE:
         prompt, refs, sounds = name_images(prompt, images, references(people, place, 8), "@Image")
         return muse_clip(job, prompt, seconds, refs, sounds)
@@ -741,7 +748,7 @@ def script(body: dict, request: Request):
     idea = whole(str(body.get("idea", "")).strip(), "The prompt")
     if not idea:
         raise HTTPException(400, "Describe the film first.")
-    seconds = min(max(int(body.get("seconds", 30)), 10), 600)
+    seconds = min(max(int(body.get("seconds", 30)), 5), 600)
     scene_len = min(max(int(body.get("sceneSeconds", 10)), 5), 30)
     cast = [{"name": str(c.get("name", ""))[:60], "look": str(c.get("look", ""))[:1500]} for c in body.get("cast") or [] if isinstance(c, dict)][:6]
     images = [str(n) for n in body.get("images") or [] if NAME.fullmatch(str(n))][:REFERENCES]
@@ -759,17 +766,6 @@ def own_file(u):
         return file_of(u) if isinstance(u, str) and u.startswith("/files/") else None
     except ValueError:
         return None
-
-@app.post("/api/breakdown")
-def film_breakdown(body: dict, request: Request):
-    user(request)
-    scenes = [{"title": str(s.get("title", ""))[:100], "shot": str(s.get("shot", ""))[:LONGEST],
-               "lines": [{"who": str(l.get("who", ""))[:60], "text": str(l.get("text", ""))[:1000]} for l in s.get("lines", [])[:12]]}
-              for s in body.get("scenes", [])[:60] if isinstance(s, dict)]
-    if not scenes:
-        raise HTTPException(400, "Write the script first.")
-    cast = [{"name": str(c.get("name", ""))[:60], "look": str(c.get("look", ""))[:1500]} for c in body.get("cast", [])[:8]]
-    return {"id": submit("breakdown", lambda j: breakdown(scenes, cast))["id"]}
 
 @app.post("/api/place")
 def place_picture(body: dict, request: Request):
@@ -818,10 +814,47 @@ def films_delete(fid: str, request: Request):
         p.unlink(missing_ok=True)
     return {}
 
+PICTURES = DATA / "pictures"
+PICTURES.mkdir(parents=True, exist_ok=True)
+
+@app.get("/api/pictures")
+def pictures_list(request: Request):
+    user(request)
+    return {"pictures": sorted((json.loads(p.read_text()) for p in PICTURES.glob("*.json")), key=lambda p: p["at"], reverse=True)}
+
+@app.post("/api/picture")
+def picture(body: dict, request: Request):
+    who = user(request)
+    prompt = whole(str(body.get("prompt", "")).strip(), "The prompt")
+    if not prompt:
+        raise HTTPException(400, "Describe the picture first.")
+    images, _ = attached(body, prompt)
+    shape = body.get("shape") if body.get("shape") in SHAPES else "wide"
+    return {"id": submit("picture", lambda j: make_picture(j, prompt, shape, images, who))["id"]}
+
+@app.delete("/api/pictures/{pid}")
+def pictures_delete(pid: str, request: Request):
+    user(request)
+    if re.fullmatch(r"[0-9a-f]{32}", pid):  # the file itself stays: a film may use it
+        (PICTURES / f"{pid}.json").unlink(missing_ok=True)
+    return {}
+
+def attached(body, text):
+    """The pictures and sounds sent along, and the names the text uses. Says so before anyone pays if one is missing."""
+    images = [{"name": i["name"], "file": own_file(i.get("url"))} for i in body.get("images") or []
+              if isinstance(i, dict) and NAME.fullmatch(str(i.get("name", ""))) and own_file(i.get("url"))][:REFERENCES]
+    used = {n.lower() for n in re.findall(r"\b(?:image|audio)\d{1,2}\b", text, re.I)}
+    lost = sorted(used - {i["name"] for i in images})
+    if lost:
+        raise HTTPException(400, f"The prompt mentions @{lost[0]}, but nothing with that name is attached. Add it, or take the name out.")
+    return images, used
+
 @app.post("/api/clip")
 def clip(body: dict, request: Request):
     user(request)
     shot, look = whole(str(body.get("shot", "")), "The shot"), str(body.get("look", ""))[:100]
+    if not shot.strip():
+        raise HTTPException(400, "Write what happens in this clip first.")
     engine = body.get("engine") if body.get("engine") in FAL_MODELS else "turbo"
     seconds = min(max(float(body.get("seconds", 5)), 1), MAX_SECONDS[engine])
     res = body.get("resolution") if body.get("resolution") in ("480P", "768P", "1080P") else "768P"
@@ -830,12 +863,7 @@ def clip(body: dict, request: Request):
              "face": own_file(c.get("portrait"))} for c in body.get("cast", [])[:10]]
     lines = [{"who": str(l.get("who", ""))[:60], "text": str(l.get("text", ""))[:1000]} for l in body.get("lines", [])[:12] if isinstance(l, dict)]
     place, who = clean_place(body.get("place")), [str(n)[:60] for n in body.get("who") or []][:10]
-    images = [{"name": i["name"], "file": own_file(i.get("url"))} for i in body.get("images") or []
-              if isinstance(i, dict) and NAME.fullmatch(str(i.get("name", ""))) and own_file(i.get("url"))][:REFERENCES]
-    used = {n.lower() for n in re.findall(r"\b(?:image|audio)\d{1,2}\b", shot, re.I)}
-    lost = sorted(used - {i["name"] for i in images})
-    if lost:  # say it before anyone pays for a clip without its reference
-        raise HTTPException(400, f"The prompt mentions {lost[0]}, but nothing with that name is attached. Add it, or take the name out.")
+    images, used = attached(body, shot)
     heard = [n for n in used if n.startswith("audio")]
     if heard and engine != "muse":
         raise HTTPException(400, "Audio references only work with Muse Video 2. Switch this scene to Muse, or take the audio out of the prompt.")

@@ -41,10 +41,12 @@
     <nav class="nav" aria-label="Main">
       <button type="button" id="nav-home">Home</button>
       <button type="button" id="nav-studio">Studio</button>
+      <button type="button" id="nav-pictures">Pictures</button>
     </nav>
     <div class="bar__title" id="bar-title">
-      <label class="visually-hidden" for="title-input">Film name</label>
-      <input class="title-input" id="title-input" type="text" maxlength="80" autocomplete="off" spellcheck="false">
+      <p class="title-text" id="title-text"></p>
+      <input class="title-input" id="title-input" type="text" aria-label="Movie name" maxlength="80" autocomplete="off" spellcheck="false" hidden>
+      <button class="btn btn--quiet" id="title-btn" type="button">Rename movie</button>
       <span class="save" id="save-state" role="status"></span>
     </div>
     <div class="bar__end">
@@ -74,8 +76,10 @@
           <textarea id="home-idea" rows="2" required aria-labelledby="library-h" placeholder="Describe the film, or one whole scene: who is in it, what they do, what they say, the light, the camera."></textarea>
           <div class="composer__row">
             <div class="pics" data-pics="home-idea"></div>
-            <label><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg><span class="visually-hidden">Length</span>
-              <select id="home-length"><option value="15/15">One 15 s scene</option><option value="30/30">One 30 s scene</option><option value="30/10" selected>30 s film</option><option value="60/10">1 min film</option><option value="120/10">2 min film</option><option value="300/10">5 min film</option></select></label>
+            <label><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg><span class="visually-hidden">Movie length</span>
+              <select id="home-length" data-lengths></select></label>
+            <label><svg class="i" aria-hidden="true"><use href="#i-cut"/></svg><span class="visually-hidden">Length of each clip</span>
+              <select id="home-cliplen"></select></label>
             <label><svg class="i" aria-hidden="true"><use href="#i-reel"/></svg><span class="visually-hidden">Video model</span>
               <select id="home-engine"><option value="muse">Muse Video 2</option><option value="turbo">H3 Turbo</option></select></label>
             <p class="composer__cost num" id="home-cost"></p>
@@ -101,13 +105,36 @@
     </section>
   </main>
 
+  <!-- Pictures: images on their own, without a movie -->
+  <main class="home" id="pictures" hidden aria-labelledby="pictures-h">
+    <form class="picform" id="pic-form">
+      <h1 id="pictures-h">Make a picture</h1>
+      <div class="composer">
+        <textarea id="pic-idea" rows="2" required aria-labelledby="pictures-h" placeholder="Describe the picture: who or what is in it, where, the light, the style."></textarea>
+        <div class="composer__row">
+          <div class="pics" data-pics="pic-idea"></div>
+          <label><svg class="i" aria-hidden="true"><use href="#i-image"/></svg><span class="visually-hidden">Shape</span>
+            <select id="pic-shape"><option value="wide">Wide, 16:9</option><option value="square">Square, 1:1</option><option value="tall">Tall, 9:16</option></select></label>
+          <p class="composer__cost num" id="pic-cost"></p>
+          <button class="btn btn--primary btn--big" type="submit">Generate picture</button>
+        </div>
+      </div>
+      <p class="hint" id="pic-error" role="alert" hidden></p>
+    </form>
+    <section aria-labelledby="wall-h">
+      <h2 class="home__h" id="wall-h">Your pictures</h2>
+      <p class="hint" id="wall-empty">Pictures you generate are kept here. You can download them or use them in a movie.</p>
+      <ul class="wall" id="wall"></ul>
+    </section>
+  </main>
+
   <!-- Studio: what goes in on the left, what comes out on the right -->
   <main class="studio" id="studio">
     <aside class="side" aria-label="Film controls">
       <div class="tabs" role="tablist" aria-label="Film controls">
         <button type="button" role="tab" id="tab-script" aria-controls="pane-script" aria-selected="true">Script</button>
         <button type="button" role="tab" id="tab-cast" aria-controls="pane-cast" aria-selected="false" tabindex="-1">Characters</button>
-        <button type="button" role="tab" id="tab-places" aria-controls="pane-places" aria-selected="false" tabindex="-1">Locations</button>
+        
       </div>
 
       <div class="side__scroll">
@@ -119,7 +146,7 @@
 
           <button class="refs" type="button" id="refs-open">
             <span class="refs__pics" id="refs-pics"></span>
-            <span class="refs__title">Characters and locations</span>
+            <span class="refs__title">Characters</span>
             <span class="refs__note" id="refs-note"></span>
           </button>
 
@@ -135,15 +162,16 @@
           <div class="pics" data-pics="idea"></div>
 
           <div class="strip">
-            <label><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg><span class="visually-hidden">Film length</span>
-              <select id="length"><option value="15">15 s</option><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option><option value="300">5 min</option></select></label>
-            <label><svg class="i" aria-hidden="true"><use href="#i-cut"/></svg><span class="visually-hidden">Scene length</span>
-              <select id="scenelen"><option value="5">5 s scenes</option><option value="10">10 s scenes</option><option value="15">15 s scenes</option><option value="30">30 s scenes</option></select></label>
+            <label><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg><span class="visually-hidden">Movie length</span>
+              <select id="length" data-lengths></select></label>
+            <label><svg class="i" aria-hidden="true"><use href="#i-cut"/></svg><span class="visually-hidden">Length of each clip</span>
+              <select id="scenelen"></select></label>
             <label><svg class="i" aria-hidden="true"><use href="#i-gem"/></svg><span class="visually-hidden">Picture size</span>
               <select id="res"><option value="480P">480p</option><option value="768P">768p</option><option value="1080P">1080p</option></select></label>
             <label class="strip__wide"><svg class="i" aria-hidden="true"><use href="#i-look"/></svg><span class="visually-hidden">Look</span>
               <select id="look"><option>Cinematic, natural light</option><option>Night, neon city</option><option>Documentary, handheld</option><option>Animated, soft 3D</option></select></label>
           </div>
+          <p class="hint" id="plan" role="status"></p>
           <p class="hint" id="write-hint" role="alert" hidden></p>
           <button class="btn btn--text" type="submit" id="rewrite-btn" hidden>Rewrite the script</button>
         </form>
@@ -154,12 +182,6 @@
           <button class="btn btn--secondary" type="button" id="cast-add"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>Add a character</button>
         </section>
 
-        <section class="pane" id="pane-places" role="tabpanel" aria-labelledby="tab-places" hidden>
-          <p class="hint" id="places-hint"></p>
-          <ul class="castlist" id="place-list"></ul>
-          <button class="btn btn--secondary" type="button" id="places-setup" hidden>Set up locations</button>
-          <button class="btn btn--secondary" type="button" id="place-add" hidden><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>Add a location</button>
-        </section>
       </div>
 
       <div class="go">
@@ -182,15 +204,15 @@
           <ol class="how__cards">
             <li>
               <div class="how__art how__art--refs"><img src="assets/demo-maya.jpg" alt="A character’s face picture" width="420" height="420"><img src="assets/demo-eli.jpg" alt="Another character’s face picture" width="420" height="420"></div>
-              <span class="how__n">1</span><h3>Write it and add characters</h3><p>Describe the film. Add faces you want kept in every scene.</p>
+              <span class="how__n">1</span><h3>Write it and add characters</h3><p>Describe the film. Add faces you want kept in every clip.</p>
             </li>
             <li>
               <div class="how__art how__art--prompt"><p>Maya stands in the middle pew holding a hymnal open to the wrong page. <b>Eli</b> leans across the aisle, offering his own.</p>
-                <div class="how__strip"><span><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg>10 s</span><span data-on><svg class="i" aria-hidden="true"><use href="#i-reel"/></svg>Muse</span><span><svg class="i" aria-hidden="true"><use href="#i-place"/></svg>Church</span><span><svg class="i" aria-hidden="true"><use href="#i-voice"/></svg>Voices</span></div></div>
-              <span class="how__n">2</span><h3>Make the scenes</h3><p>Change any shot or line, pick a model and see the price first.</p>
+                <div class="how__strip"><span><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg>30 s</span><span data-on><svg class="i" aria-hidden="true"><use href="#i-reel"/></svg>Muse</span><span><svg class="i" aria-hidden="true"><use href="#i-voice"/></svg>Voices</span></div></div>
+              <span class="how__n">2</span><h3>Generate the clips</h3><p>Change any shot or line, pick a model and see the price first.</p>
             </li>
             <li>
-              <div class="how__art how__art--done"><img src="assets/demo-scene.jpg" alt="A finished scene: two friends laughing in a church" width="1120" height="630"><span class="how__tools"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg><svg class="i" aria-hidden="true"><use href="#i-redo"/></svg><svg class="i" aria-hidden="true"><use href="#i-save"/></svg></span></div>
+              <div class="how__art how__art--done"><img src="assets/demo-scene.jpg" alt="A finished clip: two friends laughing in a church" width="1120" height="630"><span class="how__tools"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg><svg class="i" aria-hidden="true"><use href="#i-redo"/></svg><svg class="i" aria-hidden="true"><use href="#i-save"/></svg></span></div>
               <span class="how__n">3</span><h3>Join them into one movie</h3><p>Every clip becomes a single video you can watch and download.</p>
             </li>
           </ol>
@@ -217,7 +239,10 @@
         <div class="reel__track" id="reel-track" aria-hidden="true"></div>
         <div class="reel__foot">
           <p class="num" id="reel-meta"></p>
-          <button class="btn btn--light" id="export-btn" type="button"></button>
+          <div class="acts">
+            <button class="btn btn--secondary" id="clip-add" type="button"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>Add a clip</button>
+            <button class="btn btn--light" id="export-btn" type="button"></button>
+          </div>
         </div>
       </footer>
     </section>
@@ -233,7 +258,7 @@
       <div class="shot__in">
         <p class="shot__title"></p>
         <p class="shot__line"></p>
-        <div class="shot__foot"><span class="shot__place"></span><button class="btn btn--secondary shot__next" type="button"></button></div>
+        <div class="shot__foot"><button class="btn btn--secondary shot__next" type="button"></button></div>
       </div>
     </li>
   </template>
@@ -242,12 +267,12 @@
     <label class="pick">
       <input type="radio" name="engine" value="muse">
       <span class="pick__name">Muse Video 2</span><span class="pick__cost num" data-cost="muse"></span>
-      <span class="pick__note">Best quality, third in blind viewer tests (December 2026). 720p, scenes up to 30 s. <span id="muse-sale"></span></span>
+      <span class="pick__note">Best quality, third in blind viewer tests (December 2026). 720p, clips up to 30 s. <span id="muse-sale"></span></span>
     </label>
     <label class="pick">
       <input type="radio" name="engine" value="turbo">
       <span class="pick__name">H3 Turbo</span><span class="pick__cost num" data-cost="turbo"></span>
-      <span class="pick__note">Good for drafts, not ranked in those tests. Up to 1080p, scenes up to 15 s.</span>
+      <span class="pick__note">Good for drafts, not ranked in those tests. Up to 1080p, clips up to 15 s.</span>
     </label>
     <p class="hint" id="model-hint"></p>
   </div>
@@ -354,44 +379,14 @@
     </form>
   </dialog>
 
-  <dialog class="sheet" id="place-dialog" aria-labelledby="pd-title">
-    <form id="place-form">
-      <div class="sheet__head">
-        <h2 id="pd-title"></h2>
-        <button class="btn btn--secondary" type="button" data-close>Close</button>
-      </div>
-      <div class="sheet__body">
-        <div class="sheet__media">
-          <div class="frame" id="place-frame"><span class="frame__label">No picture yet</span></div>
-          <div class="acts">
-            <button class="btn btn--secondary" type="button" id="place-make">Generate picture</button>
-            <label class="btn btn--secondary upload">
-              <input type="file" id="place-upload" accept="image/*,.heic,.heif" class="visually-hidden">
-              <span>Upload photo</span>
-            </label>
-          </div>
-          <p class="hint">Every scene set here is made from this picture. Scenes you already made keep their old look until you remake them.</p>
-        </div>
-        <div class="sheet__side">
-          <label class="field">
-            <span>Name</span>
-            <input type="text" id="place-name" maxlength="60" autocomplete="off">
-          </label>
-          <fieldset class="field">
-            <legend>Where is the camera?</legend>
-            <div class="seg seg--2">
-              <label><input type="radio" name="p-inside" value="yes"><span>Inside</span></label>
-              <label><input type="radio" name="p-inside" value="no"><span>Outside</span></label>
-            </div>
-          </fieldset>
-          <label class="field">
-            <span>What it looks like</span>
-            <textarea id="place-look" rows="5" maxlength="1500" placeholder="Small wooden church, white walls, two rows of dark pews, tall stained glass windows, altar rail at the front"></textarea>
-          </label>
-          <button class="btn btn--primary" type="submit">Save location</button>
-        </div>
-      </div>
-    </form>
+  <dialog class="sheet" id="pic-dialog" aria-label="Picture">
+    <div class="sheet__head"><p class="picview__text" id="pv-prompt"></p><button class="btn btn--secondary" type="button" data-close>Close</button></div>
+    <div class="picview" id="pv-pic"></div>
+    <div class="acts">
+      <button class="btn btn--primary" type="button" id="pv-save"><svg class="i" aria-hidden="true"><use href="#i-save"/></svg>Download</button>
+      <button class="btn btn--secondary" type="button" id="pv-use"></button>
+      <button class="btn btn--text" type="button" id="pv-del">Delete picture</button>
+    </div>
   </dialog>
 
   <dialog class="sheet" id="shot-dialog" aria-labelledby="sd-title">
@@ -405,9 +400,10 @@
     <div class="sheet__body">
       <div class="sheet__media">
         <div class="frame" id="sd-frame"><span class="frame__label"></span><span class="frame__bar"><span></span></span></div>
-        <button class="btn btn--secondary" type="button" id="sd-play">Play scene</button>
+        <button class="btn btn--secondary" type="button" id="sd-play">Play clip</button>
+        <label class="field" id="sd-len-field"><span>Clip length</span><select id="sd-len"></select></label>
         <fieldset class="field" id="sd-engine-field">
-          <legend>Make it with</legend>
+          <legend>Generate it with</legend>
           <div class="seg seg--2">
             <label><input type="radio" name="sd-engine" value="muse"><span></span></label>
             <label><input type="radio" name="sd-engine" value="turbo"><span></span></label>
@@ -422,7 +418,7 @@
       <div class="sheet__side">
         <label class="field">
           <span>Prompt</span>
-          <textarea rows="5" id="sd-shot"></textarea>
+          <textarea rows="5" id="sd-shot" placeholder="What happens in this clip: who is in it, where they are, what they do and say, the light, the camera."></textarea>
         </label>
         <div class="pics" data-pics="sd-shot"></div>
         <fieldset class="field">
@@ -431,10 +427,7 @@
           <ul class="lines" id="sd-lines"></ul>
           <button class="btn btn--text lines__add" type="button" id="sd-line-add"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>Add a line</button>
         </fieldset>
-        <label class="field" id="sd-place-field">
-          <span>Location</span>
-          <select id="sd-place"></select>
-        </label>
+        <button class="btn btn--text sheet__del" type="button" id="sd-del"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg>Delete this clip</button>
       </div>
     </div>
   </dialog>

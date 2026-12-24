@@ -64,8 +64,9 @@ const api = (() => {
     deleteFilm: (id) => call(`/api/films/${id}`, undefined, "DELETE"),
     writeScript: async (o) => poll((await call("/api/script", o)).id, undefined, 1500),
     makeVoices: (scene, cast) => call("/api/voice", { lines: scene.lines, cast }),
-    // Places and who is on camera, for films written before scenes carried them
-    breakdown: async (film) => poll((await call("/api/breakdown", { scenes: film.scenes, cast: film.cast })).id, undefined, 1500),
+    listPictures: async () => (await call("/api/pictures")).pictures,
+    makePicture: async (o) => poll((await call("/api/picture", o)).id, undefined, 1500), // { prompt, shape, images }
+    deletePicture: (id) => call(`/api/pictures/${id}`, undefined, "DELETE"),
     async makePlace(place, filmLook) {
       const { id } = await call("/api/place", { ...place, filmLook });
       return poll(id, undefined, 1500);
@@ -157,11 +158,10 @@ const api = (() => {
       return { url: null };
     },
     async buildMovie() { await wait(1500); return { url: null }; },
-    async breakdown(film) {
-      await wait(900);
-      return { places: [{ name: "The setting", inside: false, look: film.idea.slice(0, 120) }], people: [], scenes: film.scenes.map((s) => ({ place: "The setting", who: s.lines.map((l) => l.who) })) };
-    },
     async makePlace() { await wait(1500); return null; },
+    async listPictures() { return []; },
+    async makePicture() { await wait(1500); throw new Error("Pictures need the studio server; demo mode can’t make one."); },
+    async deletePicture() {},
     async makePortrait() { await wait(1500); return null; },
     async uploadAudio(file) { return URL.createObjectURL(file); },
     async uploadPortrait(file) { return URL.createObjectURL(file); }, // demo: shown in this browser only

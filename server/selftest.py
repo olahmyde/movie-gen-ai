@@ -103,7 +103,7 @@ try:
     long = "Maya walks in. " * 1200  # 18,000 characters, kept whole
     s, one = req("/api/script", {"idea": long, "seconds": 30, "sceneSeconds": 30, "look": "Night"})
     one = answer(one["id"])
-    assert len(one["scenes"]) == 1 and one["scenes"][0]["dur"] == 30 and one["scenes"][0]["shot"] == long.strip(), "one long scene, nothing cut"
+    assert len(one["scenes"]) == 1 and one["scenes"][0]["dur"] == 30 and one["scenes"][0]["shot"].startswith(long.strip()), "one long scene, nothing cut"
     assert req("/api/script", {"idea": "x" * 20001})[0] == 400 and req("/api/clip", {"shot": "x" * 20001})[0] == 400, "too long is said, not cut"
     s, film = req("/api/script", {"idea": "A keeper finds a letter.", "seconds": 30, "sceneSeconds": 10, "look": "Night"})
     film = answer(film["id"])
@@ -169,7 +169,7 @@ try:
     kept = app.keep_references("Maya is image1. The old kitchen is image2. Maya speaks with the voice in audio1. audio2 is soft music throughout.", {
         "cast": [{"name": "Maya Cole", "look": "guessed"}, {"name": "Eli Voss", "look": "tall"}], "places": [{"name": "Grandma's Kitchen", "look": "guessed"}, {"name": "Garden", "look": "green"}],
         "scenes": [{"shot": "She waits.", "who": ["Maya Cole"], "lines": []}, {"shot": "He waits.", "who": ["Eli Voss"], "lines": []}]})
-    assert [x["look"] for x in kept["cast"] + kept["places"]] == ["exactly as in image1", "tall", "exactly as in image2", "green"], kept
+    assert [x["look"] for x in kept["cast"] + kept["places"]] == ["exactly as in @image1", "tall", "exactly as in @image2", "green"], kept
     assert ["audio1" in s["shot"] for s in kept["scenes"]] == [True, False] and all("audio2" in s["shot"] for s in kept["scenes"]), kept
     clear = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black@0:s=64x64,format=rgba", "-frames:v", "1", "-f", "image2", "-c:v", "png", "-"], capture_output=True, check=True).stdout
     s, see = req("/api/portrait/upload", body.replace(png, clear), f"multipart/form-data; boundary={b}")
@@ -187,16 +187,23 @@ try:
         assert s == 200 and Image.open(app.file_of(got["url"])).size == ((512, 1024) if kind == "JPEG" else (1024, 512)), (kind, got)
     assert req("/api/portrait/upload", body.replace(png, b"not a photo"), f"multipart/form-data; boundary={b}")[0] == 400
 
-    # places: drawn once, sent with every scene; older films get theirs from a breakdown
-    assert film["places"][0]["name"] == film["scenes"][0]["place"] and film["scenes"][0]["who"] == ["Ada"], film
+    # pictures on their own: listed for everyone, whatever shape, and a missing reference is said before paying
+    assert req("/api/picture", {"prompt": " "})[0] == 400 and req("/api/picture", {"prompt": "@image1 smiling"})[0] == 400
+    pic = answer(req("/api/picture", {"prompt": "@image1 smiling", "shape": "tall", "images": [{"name": "image1", "url": up["url"]}]})[1]["id"])
+    assert req("/api/pictures")[1]["pictures"] == [pic] and Image.open(app.file_of(pic["url"])).size == (864, 1536), pic
+    assert req("/api/pictures/..%2Fusers", method="DELETE")[0] != 500 and req(f"/api/pictures/{pic['id']}", method="DELETE")[0] == 200 and not req("/api/pictures")[1]["pictures"]
+    assert req("/api/clip", {"shot": " "})[0] == 400, "an empty clip is never paid for"
+    assert len(answer(req("/api/script", {"idea": "He runs.", "seconds": 5, "sceneSeconds": 5})[1]["id"])["scenes"]) == 1
+
+    # places: written into every prompt in the same words, and drawn once
+    assert film["scenes"][0]["shot"].endswith("Setting: Lighthouse room, indoors. round white room, iron stairs") and "place" not in film["scenes"][0], film
+    assert app.setting(film["places"][0], film["scenes"][0]["shot"]).startswith(" This is indoors"), "not told twice"
+    assert film["scenes"][0]["who"] == ["Ada"], film
     s, pj = req("/api/place", {**film["places"][0], "filmLook": "Night"})
     assert s == 200 and req("/api/place", {"name": "Nave"})[0] == 400, pj
     while (st := req(f"/api/clip/{pj['id']}")[1])["state"] not in ("done", "error"):
         time.sleep(0.2)
     assert st["state"] == "done", st
-    s, bd = req("/api/breakdown", {"scenes": [{"title": "A", "shot": "Ada waits.", "lines": []}], "cast": [{"name": "Ada"}]})
-    bd = answer(bd["id"])
-    assert s == 200 and len(bd["scenes"]) == 1 and bd["scenes"][0]["place"] == bd["places"][0]["name"], bd
     s, j = req("/api/clip", {"shot": "Ada waits.", "seconds": 30, "engine": "muse", "place": {**film["places"][0], "picture": st["url"]}, "who": ["Ada"], "cast": cast})
     while (st := req(f"/api/clip/{j['id']}")[1])["state"] not in ("done", "error"):
         time.sleep(0.3)
