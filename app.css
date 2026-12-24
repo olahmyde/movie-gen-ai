@@ -93,29 +93,23 @@ select:disabled { color: var(--color-muted); cursor: not-allowed; }
 .pane { display: flex; flex-direction: column; gap: var(--space-sm); }
 
 /* The model, as a picture */
-.model { display: block; width: 100%; padding: 0; border: 0; border-radius: var(--radius-card); overflow: hidden; background: var(--color-paper-2); color: inherit; text-align: left; cursor: pointer; transition: background-color var(--dur-short) var(--ease-out); }
-.model:hover { background: var(--color-paper-3); }
-.model__pic { position: relative; display: flex; flex-direction: column; justify-content: flex-end; height: 104px; overflow: hidden; border-radius: var(--radius-card); }
-.model__pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 30%; }
-.model__big, .model__note { position: relative; padding-inline: var(--space-md); background: var(--color-scrim); }
-.model__big { padding-top: var(--space-sm); color: var(--color-accent); font-size: var(--text-xl); font-weight: 800; font-stretch: 100%; line-height: 1.1; letter-spacing: var(--tracking-display); }
-.model__note { padding-block: var(--space-2xs) var(--space-sm); font-size: var(--text-sm); color: var(--color-ink); }
-.model__row { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: var(--space-sm); padding: var(--space-sm) var(--space-md); }
-.model__row > .i:first-child { width: 40px; height: 40px; padding: var(--space-xs); border-radius: var(--radius-ctrl); background: var(--color-rule-2); }
-.model__label, .model__name { display: block; }
-.model__label { font-size: var(--text-xs); color: var(--color-muted); }
-.model__name { font-weight: 500; }
+.model { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; align-items: center; gap: var(--space-sm); width: 100%; padding: var(--space-xs); padding-right: var(--space-sm); border: 0; border-radius: var(--radius-card); background: var(--color-paper-2); color: inherit; text-align: left; cursor: pointer; transition: background-color var(--dur-short) var(--ease-out); }
+.model:hover, .refs:hover { background: var(--color-paper-3); }
+.model__pic { width: 72px; height: 48px; object-fit: cover; object-position: 50% 30%; border-radius: var(--radius-in); }
+.model__name, .model__note { display: block; }
+.model__name { font-weight: 600; }
+.model__note { font-size: var(--text-xs); color: var(--color-muted); }
 
 /* Faces and places going in */
-.refs { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0 var(--space-sm); width: 100%; padding: var(--space-sm); border: var(--rule-hair) dashed var(--color-rule-2); border-radius: var(--radius-card); background: var(--color-paper-2); color: inherit; text-align: left; cursor: pointer; transition: border-color var(--dur-short) var(--ease-out); }
-.refs:hover { border-color: var(--color-muted); }
-.refs__pics { grid-row: span 2; display: flex; gap: var(--space-2xs); }
+.refs { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-3xs) var(--space-sm); width: 100%; padding: var(--space-sm); border: 0; border-radius: var(--radius-card); background: var(--color-paper-2); color: inherit; text-align: left; cursor: pointer; transition: background-color var(--dur-short) var(--ease-out); }
+.refs__pics { display: flex; gap: var(--space-xs); }
+.refs__note, .refs__pics { grid-column: 1 / -1; }
+.refs__pics:not(:empty) { margin-top: var(--space-xs); }
 .refs__pics > * { width: 40px; height: 40px; border-radius: var(--radius-pill); background: var(--color-rule-2); }
-.refs__pics .i { padding: var(--space-xs); }
 .refs__pics img { object-fit: cover; }
 .refs__more { display: grid; place-items: center; font-size: var(--text-sm); }
-.refs__title { font-weight: 500; }
-.refs__note { font-size: var(--text-sm); color: var(--color-muted); }
+.refs__title { font-weight: 600; }
+.refs__note { font-size: var(--text-sm); text-wrap: balance; color: var(--color-muted); }
 
 .prompt { display: flex; flex-direction: column; border-radius: var(--radius-card); background: var(--color-paper-2); }
 .prompt:focus-within { outline: 2px solid var(--color-focus); }

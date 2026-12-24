@@ -30,7 +30,7 @@ function busy(btn, label) {
 }
 
 /* ---------- Saving: every change to the open film reaches the server a moment later ---------- */
-function blankFilm() { return { id: crypto.randomUUID(), title: "Untitled film", idea: "", look: "", engine: "muse", res: "768P", length: 30, sceneLen: 30, cast: [], scenes: [], movie: null }; }
+function blankFilm() { return { id: crypto.randomUUID(), title: "Untitled film", idea: "", look: "", engine: "muse", res: "768P", length: 60, sceneLen: 30, cast: [], scenes: [], movie: null }; }
 
 /* ---------- What a clip costs. Per-second prices from fal's model pages, Dec 2026. ---------- */
 const MUSE_SALE_ENDS = Date.parse("2027-01-01T08:00:00Z"); // midnight Pacific
@@ -178,7 +178,7 @@ function readHome() {
 }
 $("#home-idea").dataset.idea = $("#home-idea").placeholder; $("#idea").dataset.idea = $("#idea").placeholder;
 $("#home-engine").addEventListener("change", readHome);
-$("#home-length").addEventListener("change", (e) => { setLength(draft, Number(e.target.value)); readHome(); });
+$("#home-length").addEventListener("change", (e) => { draft.length = Number(e.target.value); readHome(); });
 $("#home-cliplen").addEventListener("change", (e) => { draft.sceneLen = Number(e.target.value); readHome(); });
 $$('input[name="home-own"]').forEach((r) => r.addEventListener("change", readHome));
 $("#home-idea").addEventListener("input", () => { renderStarts(); readHome(); });
@@ -416,7 +416,7 @@ $("#pane-script").addEventListener("submit", async (e) => {
   if (cur.scenes.length && !confirm(`${cur.own ? "Split your script again" : "Rewrite the script"}? Every clip in this movie is replaced. Characters you added stay.`)) return;
   stopPlayback();
   writing = true; recut = null;
-  const { length = 30, sceneLen = 30 } = cur, look = $("#look").value, mine = cur.cast.filter((c) => c.mine);
+  const { length = 60, sceneLen = 30 } = cur, look = $("#look").value, mine = cur.cast.filter((c) => c.mine);
   $("#empty").hidden = true; $("#final").hidden = true; $("#write-hint").hidden = true;
   // Placeholder cards in the shape of what's coming
   const list = $("#shots");
@@ -499,25 +499,20 @@ $("#offer-use").addEventListener("click", () => setEngine("muse"));
 // What the film costs with each model: the planned runtime before a script, then the real scenes.
 function planned(f) {
   if (f.scenes.length) return f.scenes;
-  const secs = f.length || 30, len = f.sceneLen || 30, marks = f.own ? (f.idea || "").match(/^[\s#*[(]*(scene|clip|part)\s*#?\d{1,3}\b/gim)?.length || 0 : 0;
+  const secs = f.length || 60, len = f.sceneLen || 30, marks = f.own ? (f.idea || "").match(/^[\s#*[(]*(scene|clip|part)\s*#?\d{1,3}\b/gim)?.length || 0 : 0;
   if (marks > 1) return Array.from({ length: marks }, () => ({ dur: len })); // their own script says where the cuts are
   const n = Math.max(1, Math.ceil(secs / len));
   return Array.from({ length: n }, () => ({ dur: secs / n }));
 }
-// A movie is one clip, or several joined: only lengths that divide it evenly, and that the model can make
-const LENGTHS = [5, 10, 15, 30, 60, 120, 300], CLIP_LENGTHS = [5, 10, 15, 30], LONGEST = { muse: 30, turbo: 15 };
+// A movie is several clips joined: only lengths that divide it evenly, that the model can make, and that keep it to 60 clips
+const LENGTHS = [60, 180, 300, 600], MOST_CLIPS = 60, CLIP_LENGTHS = [5, 10, 15, 30], LONGEST = { muse: 30, turbo: 15 };
 const spell = (s) => (s < 60 ? `${s} s` : `${s / 60} min`);
-const clipLengths = (f) => CLIP_LENGTHS.filter((s) => s <= LONGEST[filmEngine(f)] && (f.length || 30) % s === 0);
-$$("[data-lengths]").forEach((el) => el.replaceChildren(...LENGTHS.map((s) => new Option(`${spell(s)} movie`, s))));
-function setLength(f, secs) {
-  const single = f.sceneLen >= f.length;
-  f.length = secs;
-  if (single) f.sceneLen = clipLengths(f).at(-1); // one clip stays one clip for as long as the model allows
-}
+const clipLengths = (f) => CLIP_LENGTHS.filter((s) => s <= LONGEST[filmEngine(f)] && (f.length || 60) % s === 0 && (f.length || 60) / s <= MOST_CLIPS);
 function paintLengths(f, movie, clip) {
   const ok = clipLengths(f);
   if (!ok.includes(f.sceneLen)) f.sceneLen = ok.at(-1);
-  $(movie).value = String(f.length || 30);
+  const now = f.length || 60; // a film from before keeps showing the length it has
+  $(movie).replaceChildren(...[...new Set([...LENGTHS, now])].sort((a, b) => a - b).map((s) => new Option(`${spell(s)} movie`, s, false, s === now)));
   $(clip).replaceChildren(...ok.map((s) => new Option(`${s} s per clip`, s, false, s === f.sceneLen)));
 }
 function planText(f) {
@@ -525,10 +520,10 @@ function planText(f) {
   return p.length === 1 ? `One ${spell(all)} clip, no cuts.` : `${p.length} clips of ${p[0].dur} s each, joined into one ${all < 60 || all % 60 === 0 ? spell(all) : fmt(all)} movie.`;
 }
 let recut = null; // the film whose lengths were changed after its script was written
-const MODEL = { muse: { pic: "assets/demo-scene.jpg", note: "Best quality, clips up to 30 seconds" }, turbo: { pic: "assets/demo-church.jpg", note: "Good for drafts, clips up to 15 seconds" } };
+const MODEL = { muse: { pic: "assets/demo-scene.jpg", note: "Best quality, up to 30 s a clip" }, turbo: { pic: "assets/demo-church.jpg", note: "Good for drafts, up to 15 s a clip" } };
 function paintSettings() {
   const f = film(), e = filmEngine(f), scenes = planned(f);
-  $("#model-big").textContent = $("#model-name").textContent = ENGINE_NAME[e];
+  $("#model-name").textContent = ENGINE_NAME[e];
   $("#model-note").textContent = MODEL[e].note;
   if ($("#model-pic").getAttribute("src") !== MODEL[e].pic) $("#model-pic").src = MODEL[e].pic;
   setRadio("engine", e);
@@ -561,7 +556,7 @@ $$('input[name="engine"]').forEach((r) => r.addEventListener("change", () => set
 // A click picks and closes; the arrow keys (detail 0) only move between the two
 $$('input[name="engine"]').forEach((r) => r.addEventListener("click", (e) => { if (e.detail) $("#model-menu").hidePopover(); }));
 const setting = (id, key, read = (v) => v) => $(id).addEventListener("change", (e) => { film()[key] = read(e.target.value); save(); paintSettings(); renderBoard(); });
-$("#length").addEventListener("change", (e) => { const f = film(); setLength(f, Number(e.target.value)); recut = f.id; save(); paintSettings(); });
+$("#length").addEventListener("change", (e) => { const f = film(); f.length = Number(e.target.value); recut = f.id; save(); paintSettings(); });
 $("#scenelen").addEventListener("change", (e) => { const f = film(); f.sceneLen = Number(e.target.value); recut = f.id; save(); paintSettings(); });
 setting("#res", "res"); setting("#look", "look");
 $$('input[name="own"]').forEach((r) => r.addEventListener("change", () => { film().own = !!r.value; save(); paintSettings(); }));
@@ -599,10 +594,10 @@ function renderCast() {
 // The faces going into this film, as small round pictures
 function renderRefs() {
   const f = film(), pics = f.cast.map((c) => c.portrait).filter(Boolean), box = $("#refs-pics");
-  box.innerHTML = pics.length ? "" : ["face", "voice"].map((i) => `<svg class="i" aria-hidden="true"><use href="#i-${i}"/></svg>`).join("");
-  pics.slice(0, pics.length > 5 ? 4 : 5).forEach((src) => box.append(Object.assign(document.createElement("img"), { src, alt: "" })));
-  if (pics.length > 5) box.append(Object.assign(document.createElement("span"), { className: "refs__more", textContent: `+${pics.length - 4}` }));
-  $("#refs-note").textContent = pics.length ? "Used in every clip they appear in" : "Optional. Add a photo or let the script choose";
+  box.innerHTML = "";
+  pics.slice(0, pics.length > 6 ? 5 : 6).forEach((src) => box.append(Object.assign(document.createElement("img"), { src, alt: "" })));
+  if (pics.length > 6) box.append(Object.assign(document.createElement("span"), { className: "refs__more", textContent: `+${pics.length - 5}` }));
+  $("#refs-note").textContent = pics.length ? "The same face and voice in every clip." : "Add a photo of someone, or let the script create them.";
 }
 $("#cast-add").addEventListener("click", () => {
   const f = film();
@@ -899,7 +894,7 @@ let quickFilm = null;
 function openQuick() {
   const f = film();
   if (writing) return toast("The script is still being written. Add a clip when it’s done.");
-  if (f.scenes.length >= 60) return toast("One movie can have 60 clips.");
+  if (f.scenes.length >= MOST_CLIPS) return toast(`One movie can have ${MOST_CLIPS} clips.`);
   if (quickFilm !== f.id) { // a prompt you didn't generate waits here until you change film
     quickFilm = f.id; $("#qc-shot").value = ""; $("#qc-engine").value = filmEngine(f); paintQuick(f.sceneLen || 10);
   }
@@ -1195,6 +1190,7 @@ Promise.all([
   let last = null;
   try { last = localStorage.getItem(CURRENT); } catch {}
   store.current = store.films.some((f) => f.id === last) ? last : store.films[0].id;
+  films.forEach((f) => { if (!f.scenes.length && !LENGTHS.includes(f.length)) f.length = 60; }); // not written yet: a minute is the shortest now
   // Locations used to be picked beside the prompt; now the prompt says where the clip happens.
   films.forEach((f) => f.scenes.forEach((s) => {
     const p = f.places?.find((x) => x.name === s.place);
